@@ -100,7 +100,7 @@ async function loadProjection(tag) {
 	const overflow = state.overflow;
 	assert.strictEqual(typeof overflow, 'object', 'state 里有 overflow');
 	assert.ok(overflow !== null, 'overflow 非空');
-	const ov = overflow[MODEL];
+	const ov = overflow['deepseek-official\u0000' + MODEL];
 	assert.ok(ov !== undefined, 'overflow 里有本模型');
 	assert.strictEqual(typeof ov.peak, 'object', 'overflow 有峰谷两档');
 	assert.strictEqual(typeof ov.offPeak, 'object', 'overflow 有空闲档');

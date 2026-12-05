@@ -185,7 +185,7 @@ async function main() {
   globalThis.fetch = async () => new Response(null, { status: 503 });
   try {
     mod.apply({
-      logger: { info() {} },
+      logger: { info() {}, warn() {}, error() {} },
       effect: (fn) => fn(),
       sessionProjections: { register: (projection) => { projections.push(projection); return () => {}; } },
       webServer: { register: (route) => {
@@ -304,13 +304,14 @@ async function main() {
     overflowState = addUsage(usageProjection, overflowState, overflowCall('overflow-filler', OFF_PEAK_AT, i));
   }
   assert.equal(overflowState.calls.length, 4000, 'MAX_CALLS tail is retained');
-  /* 旧 model-keyed overflow 是客户端真正读取的那份：4 条被挤掉（同属 overflow-model），
-     peak 1 条、offPeak 3 条（A/B 两个 provider 按模型合并）。 */
-  assert.deepEqual(
-    [overflowState.overflow['overflow-model'].peak.input, overflowState.overflow['overflow-model'].offPeak.input],
-    [1, 3],
-    'overflow 按模型合并两档（同模型不同 provider 合并，客户端只读这一份）'
-  );
+  /* overflow 按 provider+model 聚合：4 条被挤掉，A 的 offPeak 2 条 / peak 1 条，B 的 offPeak 1 条。 */
+  const ovA = overflowState.overflow[PROVIDER_A + '\u0000' + 'overflow-model'];
+  const ovB = overflowState.overflow[PROVIDER_B + '\u0000' + 'overflow-model'];
+  assert.deepEqual([ovA.peak.input, ovA.offPeak.input], [1, 2],
+    'overflow 按 provider+model 聚合：A 两条 offPeak、一条 peak');
+  assert.equal(ovB.offPeak.input, 1, 'overflow 保留 B 自己的桶');
+  assert.equal(ovA.provider, PROVIDER_A, 'overflow 条目自带 provider');
+  assert.equal(ovA.model, 'overflow-model', 'overflow 条目自带 model');
 
   /* Ledger route: two providers, same model, hand-computable prices. */
   await postRelay(PROVIDER_A, 'https://relay-a.invalid/balance', 2);
@@ -721,7 +722,7 @@ assert.equal(fetched.length, magpieMark + 2, 'Magpie 走 quotas + models 两个�
   const auditDebt = (auditDisk.days[auditDayMissing].unpricedByProvider || []).filter((one) => one.provider === 'plain-provider' && one.model === 'audit-missing-model');
   assert.equal(auditDebt.length, 1, 'relay 缺倍率历史写入 unpricedByProvider 欠账');
   assert.equal(auditDebt[0].feeMultiplier, 1, '历史欠账 feeMultiplier 记 1');
-  assert.equal(auditDisk.providerPricingAuditVersion, 2, '历史重算一次性标记置 2');
+  assert.equal(auditDisk.providerPricingAuditVersion, 3, '历史重算一次性标记置 3');
   const auditBackup = fs.readFileSync(auditBackupPath, 'utf8');
   assert.equal(auditBackup, auditBeforeRaw, '重算前备份 usage-ledger.json.bak-provider-pricing 且只备份一次');
   assert.deepStrictEqual(auditDisk.seen['audit-configured-session'], [1], '历史重算保留 seen');
@@ -729,7 +730,7 @@ assert.equal(fetched.length, magpieMark + 2, 'Magpie 走 quotas + models 两个�
   report = await daily();
   assert.equal(auditCost(auditDayConfigured), auditBeforeSecond, '重复执行幂等：日期费用不再变化');
   const auditDiskSecond = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8'));
-  assert.equal(auditDiskSecond.providerPricingAuditVersion, 2, '重复执行不重复迁移');
+  assert.equal(auditDiskSecond.providerPricingAuditVersion, 3, '重复执行不重复迁移');
 
   console.log('History audit: relay 已配倍率重算 / 缺倍率转欠账 / official+points 不动 / 缺日志保留 / 幂等。');
 
@@ -845,8 +846,8 @@ assert.equal(fetched.length, magpieMark + 2, 'Magpie 走 quotas + models 两个�
   seedUsdAuditLedger('');
   report = await daily();
   assertUsdAuditDays('fresh');
-  assert.equal(JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8')).providerPricingAuditVersion, 2,
-    'USD 历史重算完成后标记 v2');
+  assert.equal(JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8')).providerPricingAuditVersion, 3,
+    'USD 历史重算完成后标记 v3');
   const usdAfterSecond = JSON.stringify(usdDayOnDisk(auditUsdDayFee));
   report = await daily();
   assert.equal(JSON.stringify(usdDayOnDisk(auditUsdDayFee)), usdAfterSecond, '重复执行幂等：USD 日费用不再变化');
@@ -965,6 +966,64 @@ assert.equal(fetched.length, magpieMark + 2, 'Magpie 走 quotas + models 两个�
   { const diskDay = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8')).days[DAY] || {};
     assert.ok((diskDay.unpricedByProvider || []).some((one) => one.provider === 'plain-provider' && one.model === 'plain-unpriced-model'),
       '普通 relay 主会话缺倍率仍记欠账（行为不变）'); }
+
+  /* ---- provider+model 平台倍率隔离（新口径：收到 platformFees 快照后不再读公共 entry.feeMultiplier） ---- */
+  const isoBook = Object.assign({}, priceBook, {
+    /* 故意把公共条目倍率写成 0.3（模拟 Orbi 写回旧公共条目的缺陷数据）：新口径必须忽略它。 */
+    'iso-shared': Object.assign(tierPrice(1, 0), { feeMultiplier: 0.3, feeConfigured: true }),
+    'iso-legacy-noprov': tierPrice(1, 0),
+    'orbis/gpt-6.1-sol': tierPrice(1, 0),
+    'work/codex/gpt-6.2-sol': tierPrice(1, 0),
+    'work/codex/gpt-6-luna': tierPrice(1, 0),
+  });
+  const isoFees = { Orbi: { 'iso-shared': 0.3, 'iso-legacy-noprov': 0.3 }, Selen: { 'iso-shared': 2 } };
+  const isoPosted = await post(API + '/prices', { models: isoBook, platformFees: isoFees });
+  assert.equal(isoPosted.status, 200, 'prices + platformFees snapshot accepted');
+
+  const isoDelta = async (provider, model, sessionId) => {
+    const beforeIso = await dayCostNow();
+    writeSession(sessionId, null, [assistantMessage(1, OFF_PEAK_AT, provider, model, M)]);
+    const afterIso = await dayCostNow();
+    return afterIso - beforeIso;
+  };
+  /* 累加多次会带浮点尾巴，用容差比较。 */
+  const near = (actual, expected, tag) => assert.ok(Math.abs(actual - expected) < 1e-9, tag + '（实际 ' + actual + '）');
+  near(await isoDelta('orbi', 'iso-shared', 'iso-orbi'), 0.3, 'Orbi 平台倍率 0.3 只作用于自己的 provider');
+  near(await isoDelta('selen', 'iso-shared', 'iso-selen'), 2, '同模型 Selen 平台倍率 2（与 Orbi 互不影响）');
+  near(await isoDelta('magpie', 'iso-shared', 'iso-magpie'), 1, 'Magpie 同名模型按模型价 1，不被 Orbi 0.3 串线');
+  near(await isoDelta('official-api', 'iso-shared', 'iso-official'), 1, '官方 provider 同名模型按官方价 1，不被平台倍率串线');
+  near(await isoDelta('remote-selen', 'iso-shared', 'iso-remote-selen'), 2, 'remote-selen 含唯一平台名 Selen → 2');
+  near(await isoDelta('plain-provider', 'iso-shared', 'iso-plain'), 0, '无平台条目的 relay 不按官方价误计');
+
+  /* 旧台账 model-only 欠账（无 provider）不套第三方倍率：按基础价 1 结算，不乘 Orbi 0.3。 */
+  {
+    const beforeLegacy = await dayCostNow();
+    disk = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8'));
+    disk.days[DAY].unpriced = disk.days[DAY].unpriced || {};
+    disk.days[DAY].unpriced['iso-legacy-noprov'] = {
+      peak: zeroTier(), offPeak: { input: M, cacheRead: 0, cacheWrite: 0, output: 0 },
+    };
+    fs.writeFileSync(LEDGER_FILE, JSON.stringify(disk));
+    report = await daily();
+    const afterLegacy = await dayCostNow();
+    assert.equal(afterLegacy - beforeLegacy, 1, '无 provider 的旧欠账按基础价 ×1 结算，不套 Orbi 0.3');
+  }
+
+  /* Magpie 服务档位：priority 1.5 / 2 / 1.5（纯函数 + 主会话 ledger 双重验证）。 */
+  /* Magpie 档位倍率只能来自明确 tier/description：无 tier 时按 1（不按模型名猜）。 */
+  assert.equal(mod.magpieTierMultiplierForTest('magpie', 'orbis/gpt-6.1-sol'), 1, '无 tier 时 orbis/gpt-6.1-sol 按 1，不按模型名猜');
+  assert.equal(mod.magpieTierMultiplierForTest('remote-magpie', 'work/codex/gpt-6.2-sol'), 1, '无 tier 时 work/codex/gpt-6.2-sol 按 1（关闭快速不再×2）');
+  assert.equal(mod.magpieTierMultiplierForTest('magpie-responses', 'work/codex/gpt-6-luna'), 1, '无 tier 时 work/codex/gpt-6-luna 按 1');
+  /* 显式 metadata description 里的 Nx 仍生效。 */
+  assert.equal(mod.magpieTierMultiplierForTest('magpie', 'orbis/gpt-6.1-sol', 'priority: 1.5x'), 1.5, '显式 description 1.5x → 1.5');
+  assert.equal(mod.magpieTierMultiplierForTest('remote-magpie', 'work/codex/gpt-6.2-sol', 'priority: 2x'), 2, '显式 description 2x → 2');
+  assert.equal(mod.magpieTierMultiplierForTest('magpie', 'work/codex/gpt-6-luna', 'priority 1.5×'), 1.5, '显式 description 1.5× → 1.5');
+  assert.equal(mod.magpieTierMultiplierForTest('magpie', 'gpt-6.1-sol'), 1, '缺 provider 前缀的 gpt-6.1-sol 不套档位');
+  assert.equal(mod.magpieTierMultiplierForTest('magpie', 'unknown-model'), 1, '未知 tier 按 1');
+  assert.equal(mod.magpieTierMultiplierForTest('magpie', 'foo', 'service tier: 3x'), 3, 'metadata 明确 Nx 优先');
+  near(await isoDelta('magpie', 'orbis/gpt-6.1-sol', 'iso-tier-61'), 1, '无 tier 时 Magpie 主会话按基础价 1（不按模型名乘 1.5）');
+  near(await isoDelta('magpie', 'work/codex/gpt-6.2-sol', 'iso-tier-62'), 1, '关闭快速（无 tier）时 work/codex/gpt-6.2-sol 按 1，不乘 2');
+  near(await isoDelta('magpie', 'work/codex/gpt-6-luna', 'iso-tier-luna'), 1, '无 tier 时 work/codex/gpt-6-luna 按 1');
 
   console.log('Magpie 主会话: 无配置按模型价非零 / remote-magpie 前缀同上 / 通道与条目倍率照乘 / 普通 relay 缺倍率仍 0 且记欠账。');
   console.log('Magpie subagent: 默认模型价非零 / 无配置默认 1 倍 / 显式通道与条目倍率准确 / 普通 relay 缺倍率仍 0。');

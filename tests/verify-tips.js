@@ -570,6 +570,18 @@ assert.strictEqual(quota.segments[0].width, 37.5, '剩余那段宽 = 剩余百�
 assert.strictEqual(quota.segments[1].color, 'transparent', '第二段是已用那段、透明（不涂色）');
 assert.strictEqual(quota.segments[1].width, 62.5, '已用那段宽 = 已用百分比 62.5%');
 assert.strictEqual(quota.segments[0].width + quota.segments[1].width, 100, '两段加起来正好 100%');
+/* 百分比格式（3.0.9）：两位小数都是 0 时去掉小数，否则保留两位；底栏与气泡共用同一格式 */
+const quotaText = (total) => api.segmentView('balance', Object.assign({}, src, {
+	balance: { ok: true, isPercent: true, total: total, currency: 'CNY' }
+}), t);
+assert.strictEqual(quotaText('63.00%').text, '余额 37%', '37.00% 去掉小数 → 37%');
+assert.strictEqual(quotaText('63.00%').tip.rows[0].value, '37%', '气泡剩余配额同样 37%');
+assert.strictEqual(quotaText('62.95%').text, '余额 37.05%', '37.05% 保留两位');
+assert.strictEqual(quotaText('62.95%').tip.rows[0].value, '37.05%', '气泡 37.05% 保留两位');
+/* 普通金额不走百分比格式，仍是两位小数（防止统一格式误伤金额） */
+assert.strictEqual(api.segmentView('balance', Object.assign({}, src, {
+	balance: { ok: true, total: '12.34', toppedUp: '10.00', granted: '2.34', currency: 'CNY' }
+}), t).text, '余额 ¥12.34', '普通金额仍保留两位小数');
 console.log('余额气泡:', values(gifted.rows).join(' / '));
 
 /* --------------------------------------------- 订阅配额窗口（五小时/七天）→ quota 气泡
@@ -591,17 +603,17 @@ const quotaWinView = api.segmentView('balance', Object.assign({}, src, {
 		]
 	}
 }), t);
-assert.strictEqual(quotaWinView.text, '余额 81.00%', '底栏文字仍按 total 剩余显示（100-19=81%）');
+assert.strictEqual(quotaWinView.text, '余额 81%', '底栏文字仍按 total 剩余显示（100-19=81%）');
 assert.strictEqual(quotaWinView.tip.kind, 'quota', '有 windows 的配额 → tip.kind=quota');
 const qp = quotaWinView.tip.panel;
 assert.strictEqual(qp.rewards.length, 2, '两个窗口两行');
 assert.deepStrictEqual(Array.from(qp.rewards, (one) => one.label), ['5 小时额度', '7 天额度'], '五小时/七天窗口名本地化');
-assert.strictEqual(qp.rewards[0].valueText, '81.00%', '五小时剩余 81%');
+assert.strictEqual(qp.rewards[0].valueText, '81%', '五小时剩余 81%');
 /* 每个 reward 带 name=本地化 label（下钻子视图标题用它）；totalText 填第一行剩余（不再空串）。 */
 assert.strictEqual(qp.rewards[0].name, '5 小时额度', 'reward.name = 本地化 label（下钻标题用）');
 assert.strictEqual(qp.rewards[1].name, '7 天额度', 'reward.name = 本地化 label（7 天）');
-assert.strictEqual(qp.totalText, '81.00%', 'totalText 填第一行剩余（此前空串）');
-assert.strictEqual(qp.rewards[1].valueText, '55.00%', '七天剩余 55%');
+assert.strictEqual(qp.totalText, '81%', 'totalText 填第一行剩余（此前空串）');
+assert.strictEqual(qp.rewards[1].valueText, '55%', '七天剩余 55%');
 assert.strictEqual(qp.rewards[1].percent, 45, '七天已用 45%（进度条宽度口径）');
 /* 建议修-3：优先按 key 本地化 —— 即使 name 不含 5/hour/7/day，只要 key=fiveHour/sevenDay 也能本地化。 */
 const keyOnly = api.segmentView('balance', Object.assign({}, src, {
@@ -612,15 +624,15 @@ const keyOnly = api.segmentView('balance', Object.assign({}, src, {
 }), t).tip.panel;
 assert.strictEqual(keyOnly.rewards[0].label, '5 小时额度', 'key=fiveHour 优先本地化（name=rolling 也认）');
 assert.strictEqual(keyOnly.rewards[1].label, '7 天额度', 'key=sevenDay 优先本地化（name=weekly 也认）');
-assert.strictEqual(keyOnly.totalText, '90.00%', 'key 路径下 totalText = 第一行剩余 90%');
+assert.strictEqual(keyOnly.totalText, '90%', 'key 路径下 totalText = 第一行剩余 90%');
 /* 每个 reward 带 count/items：多账号下钻用。5h 两条账号明细。 */
 assert.strictEqual(qp.rewards[0].count, 2, '5h 聚合行 count=2（可下钻）');
 assert.strictEqual(qp.rewards[1].count, 2, '7d 聚合行 count=2');
 assert.strictEqual(qp.rewards[0].items.length, 2, '5h 带 2 条账号明细');
 assert.deepStrictEqual(Array.from(qp.rewards[0].items, (one) => one.label), ['acct-a', 'acct-b'], '5h 明细账号名');
-assert.strictEqual(qp.rewards[0].items[0].valueText, '90.00%', 'acct-a 5h 剩余 90%');
-assert.strictEqual(qp.rewards[0].items[1].valueText, '72.00%', 'acct-b 5h 剩余 72%');
-assert.strictEqual(qp.rewards[1].items[1].valueText, '50.00%', 'acct-b 7d 剩余 50%');
+assert.strictEqual(qp.rewards[0].items[0].valueText, '90%', 'acct-a 5h 剩余 90%');
+assert.strictEqual(qp.rewards[0].items[1].valueText, '72%', 'acct-b 5h 剩余 72%');
+assert.strictEqual(qp.rewards[1].items[1].valueText, '50%', 'acct-b 7d 剩余 50%');
 /* 渲染路径：tipPanelInner 的 quota 分支直接调 creditsPanel —— 这里同样直接渲染，验两行两根 bar。 */
 const quotaPanelNode = api.creditsPanel(qp, '余额', { left: 0, top: 0 }, () => ({}), { id: null, open() {}, back() {} });
 const qbars = [];

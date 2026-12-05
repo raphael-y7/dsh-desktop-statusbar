@@ -12,7 +12,7 @@ const PLUGIN = path.join(__dirname, '..', 'lib', 'client.js');
 let code = fs.readFileSync(PLUGIN, 'utf8');
 const marker = '\t\texports.apply = apply;';
 code = code.replace(marker,
-  '\t\texports.__test = { isPeakTime, normalizePrice, priceOf, costOf, costText, segmentView, segmentText, SEGMENTS, StatusBar };\n' + marker);
+  '\t\texports.__test = { isPeakTime, normalizePrice, priceOf, costOf, costOfTier, costText, segmentView, segmentText, SEGMENTS, StatusBar, setConfig, providerFeeMultiplier, magpieServiceMultiplier, platformFeesOf };\n' + marker);
 
 const fakeWindow = {
 	localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
@@ -157,5 +157,57 @@ assert.strictEqual(statusView.meter, undefined, 'status view no longer carries t
 const rendered = [];
 api.SEGMENTS.filter((s) => s.def).forEach((s) => rendered.push(api.segmentText(s.id, api.segmentView(s.id, { running: true, currency: 'CNY', now: Date.now() }, t), t)));
 assert.ok(rendered[0] === t('f_peak') || rendered[0] === t('f_valley'), 'status segment carries the period text, got ' + rendered[0]);
+
+/* ---- provider-aware 平台倍率隔离：Orbi 0.3 不得污染 Magpie / 官方 / Selen 同名模型 ---- */
+const flashPrice = { tiered: true, currency: 'CNY', peak: { input: 2, cacheRead: 0.04, cacheWrite: 0, output: 8 }, offPeak: { input: 1, cacheRead: 0.02, cacheWrite: 0, output: 4 } };
+const platformOf = (fees) => ({ endpoint: '', tokenHeader: 'authorization', userIdHeader: '', balancePath: '', currency: '', balanceDivisor: null, models: Object.keys(fees).map((model) => ({ model, feeMultiplier: fees[model] })) });
+api.setConfig({
+	models: { 'deepseek-flash': flashPrice },
+	relayPlatforms: { Orbi: platformOf({ 'deepseek-flash': 0.3 }), Selen: platformOf({ 'deepseek-flash': 2 }) }
+});
+const costAt = (provider) => api.costOf({ output: 1000000 }, 'deepseek-flash', offPeakAt, provider);
+assert.strictEqual(costAt('orbi'), 4 * 0.3, 'Orbi 0.3 只作用于 Orbi');
+assert.strictEqual(costAt('orbis'), 4 * 0.3, 'orbi/orbis 归一');
+assert.strictEqual(costAt('selen'), 4 * 2, 'Selen 2 只作用于 Selen');
+assert.strictEqual(costAt('remote-selen'), 4 * 2, 'provider 含唯一平台名 remote-selen 命中 Selen');
+assert.strictEqual(costAt('magpie'), 4, 'Magpie 不被 Orbi/Selen 倍率污染，按 1');
+assert.strictEqual(costAt('remote-magpie'), 4, 'remote-magpie 按 1，不得匹配 Orbi/Selen');
+assert.strictEqual(costAt('magpie-responses'), 4, 'magpie-responses 按 1');
+assert.strictEqual(costAt('deepseek-official'), 4, '官方按 1');
+assert.strictEqual(costAt(undefined), 4, 'provider 为空按 1');
+assert.strictEqual(costAt('some-ambiguous'), 4, '未命中平台按 1');
+assert.notStrictEqual(costAt('orbi'), costAt('selen'), '同模型不同 provider 得到不同费用');
+/* 公共旧 feeMultiplier 不参与 provider-aware 计费 */
+api.setConfig({ models: { 'deepseek-flash': Object.assign({}, flashPrice, { feeMultiplier: 0.3 }) } });
+assert.strictEqual(api.costOf({ output: 1000000 }, 'deepseek-flash', offPeakAt, 'deepseek-official'), 4, '公共旧 feeMultiplier 不参与官方计费');
+assert.strictEqual(api.costOf({ output: 1000000 }, 'deepseek-flash', offPeakAt, 'orbi'), 4 * 0.3, '平台倍率仍按 relayPlatforms 生效');
+
+/* ---- Magpie 服务档位：无明确 tierDescription → 1（route 无 tier，不能按模型名默认乘2）---- */
+assert.strictEqual(api.providerFeeMultiplier('magpie', 'orbis/gpt-6.1-sol'), 1, '无 tier description → 1（orbis/gpt-6.1-sol）');
+assert.strictEqual(api.providerFeeMultiplier('magpie', 'work/codex/gpt-6.2-sol'), 1, '无 tier description → 1（work/codex/gpt-6.2-sol，关闭快速不乘2）');
+assert.strictEqual(api.providerFeeMultiplier('magpie', 'work/codex/gpt-6-luna'), 1, '无 tier description → 1（work/codex/gpt-6-luna）');
+assert.strictEqual(api.providerFeeMultiplier('remote-magpie', 'work/codex/gpt-6.2-sol'), 1, 'remote-magpie 无 tier → 1');
+assert.strictEqual(api.providerFeeMultiplier('magpie', 'gpt-6-astra'), 1, '未声明档位=1');
+assert.strictEqual(api.providerFeeMultiplier('deepseek-official', 'work/codex/gpt-6.2-sol'), 1, '非 Magpie provider 不套 Magpie 档位');
+/* 显式 description 写明 Nx 才生效 */
+assert.strictEqual(api.magpieServiceMultiplier('magpie', 'work/codex/gpt-6.2-sol', 'Priority 2x'), 2, '显式 2x → 2');
+assert.strictEqual(api.providerFeeMultiplier('magpie', 'work/codex/gpt-6.2-sol', '2x'), 2, 'providerFeeMultiplier 传 description 2x → 2');
+assert.strictEqual(api.magpieServiceMultiplier('magpie', 'orbis/gpt-6.1-sol', 'Fast 1.5x'), 1.5, '显式 1.5x → 1.5');
+assert.strictEqual(api.magpieServiceMultiplier('magpie', 'work/codex/gpt-6.2-sol', 'Priority 3x'), 3, 'description 明确 Nx 优先');
+assert.strictEqual(api.magpieServiceMultiplier('magpie', 'work/codex/gpt-6.2-sol', 'priority'), 1, 'description 无具体数值 → 1');
+assert.strictEqual(JSON.stringify(api.platformFeesOf({ Orbi: platformOf({ 'gpt-6.2-sol': 0.3 }) })), JSON.stringify({ Orbi: { 'gpt-6.2-sol': 0.3 } }), 'platformFees 快照形状');
+
+/* ---- provider-aware overflow（host 新形状 key=provider\0model，value 带 provider/model）：按 provider 倍率计 ---- */
+api.setConfig({ models: { 'deepseek-flash': flashPrice }, relayPlatforms: { Orbi: platformOf({ 'deepseek-flash': 0.3 }) } });
+const ovHold = { sessionId: null, seen: new Map(), cost: 0, tokens: null, priced: false, subCostSettled: 0, debts: new Map(), feeFingerprint: '' };
+const ovSrc = {
+	sessionUsage: { models: {}, calls: [], overflow: { 'orbi\u0000deepseek-flash': { provider: 'orbi', model: 'deepseek-flash', peak: { input: 0, cacheRead: 0, cacheWrite: 0, output: 1000000 }, offPeak: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 } } }, summaryParts: null },
+	sessionModel: { provider: 'orbi', model: 'deepseek-flash' },
+	usage: null, subagent: null, currency: 'CNY', defaultCurrency: 'CNY', models: { 'deepseek-flash': flashPrice }, relayPlatforms: { Orbi: platformOf({ 'deepseek-flash': 0.3 }) }, now: offPeakAt,
+	sessionId: 'ov-sess', totalHold: ovHold
+};
+const ovView = api.segmentView('cost', ovSrc, t);
+assert.ok(ovView !== null && ovView.text.indexOf('2.40') >= 0, 'provider-aware overflow 按 provider 倍率计（8×0.3=2.40）：' + JSON.stringify(ovView));
+console.log('provider 隔离 12 项 + Magpie 档位（无 tier=1 / 显式 Nx）11 项 + provider-aware overflow 通过');
 
 console.log('\nPEAK/OFF-PEAK CHECKS PASSED');

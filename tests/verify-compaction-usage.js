@@ -81,7 +81,7 @@ const applyAll = (proj, state, events) => events.reduce((one, event) => proj.app
 
 	const proj = registered.filter((p) => p.key === 'desktopStatusbarUsage')[0];
 	assert.ok(proj !== undefined, 'usage 投影已注册');
-	assert.strictEqual(proj.stateVersion, 11, 'usage projection stateVersion is 11 after dropping overflowByProvider');
+	assert.strictEqual(proj.stateVersion, 12, 'usage projection stateVersion is 12 after provider+model overflow isolation');
 	let state = proj.init();
 	proj.stateSchema.parse(state);
 

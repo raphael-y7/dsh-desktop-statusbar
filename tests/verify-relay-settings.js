@@ -204,8 +204,8 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /* 北京时间周三 20:00（空闲）：deepseek-flash 空闲输出 4 元/M，25 万 token = ¥1.00 */
 const OFF_PEAK = Date.UTC(2026, 9, 14, 12, 0, 0);
-const callOf = (model, output) => ({
-	at: OFF_PEAK, model: model, provider: 'deepseek-official',
+const callOf = (model, output, provider) => ({
+	at: OFF_PEAK, model: model, provider: provider === undefined ? 'deepseek-official' : provider,
 	input: 0, cacheRead: 0, cacheWrite: 0, output: output
 });
 const holdOf = () => ({
@@ -225,7 +225,7 @@ function totalSrc(api, calls, extra) {
 		sessionUsage: { models: book, calls: calls, overflow: {}, summaryParts: null },
 		sessionModel: { provider: 'deepseek-official', model: 'deepseek-flash' },
 		usage: null, subagent: null,
-		currency: 'CNY', defaultCurrency: 'CNY', models: book, now: OFF_PEAK,
+		currency: 'CNY', defaultCurrency: 'CNY', models: book, relayPlatforms: api.snapshot().relayPlatforms, now: OFF_PEAK,
 		sessionId: 'relay-session', totalHold: holdOf()
 	}, extra === undefined ? {} : extra);
 }
@@ -810,7 +810,7 @@ const USER_SECRET = 'user-42';
 	assert.strictEqual(reopenedItems.filter((node) => node.props.key === 'Custom-Model').length, 0, '清空筛选后候选仍不含未知自定义模型');
 	rowModelTrigger(row(), 1).props.onKeyDown({ key: 'Escape', preventDefault: () => {} });
 	rerender(state);
-	assert.strictEqual(savedModels(inst)['deepseek-flash'].feeMultiplier, 2, '适用模型写进价格条目倍率（宽容同名匹配到条目键）');
+	assert.strictEqual(savedModels(inst)['deepseek-flash'].feeMultiplier, undefined, '平台保存不再写公共价格条目倍率（只存 relayPlatforms）');
 	assert.strictEqual(JSON.stringify(Array.from(inst.store.values())).indexOf(SECRET), -1, '令牌不写 localStorage');
 	assert.strictEqual(JSON.stringify(Array.from(inst.store.values())).indexOf(USER_SECRET), -1, '用户 ID 不写 localStorage');
 	const savePost = postBodies[postBodies.length - 1];
@@ -857,15 +857,16 @@ const USER_SECRET = 'user-42';
 	assert.strictEqual(findLabelInput(row(), t('priceToken')).props.placeholder, t('platformSecretSaved'),
 		'已保存令牌：placeholder 说明「留空保持不变」');
 
-	/* feeConfigured：明确填 1 与留空必须可区分（Host 按它决定 relay 是否按倍率计价） */
+	/* feeConfigured：明确填 1 与留空在**平台档案**里必须可区分（公共价格条目一律不写倍率） */
 	rowFeeIn(row(), 0).props.onChange({ target: { value: '1' } });
 	rerender(state);
 	buttonsByLabel(row(), t('priceSave'))[0].props.onClick();
 	await settle();
 	rerender(state);
-	const explicitOne = plain(savedModels(inst)['deepseek-flash']);
-	assert.strictEqual(explicitOne.feeMultiplier, 1, '明确填 1 → 条目保留 feeMultiplier=1');
-	assert.strictEqual(explicitOne.feeConfigured, true, '明确填 1 → 条目带 feeConfigured=true');
+	const explicitOne = plain(savedPlatforms()['my-relay'].models).filter((one) => one.model === 'deepseek-flash')[0];
+	assert.strictEqual(explicitOne.feeMultiplier, 1, '明确填 1 → 平台档案保留 feeMultiplier=1');
+	assert.strictEqual(explicitOne.feeConfigured, true, '明确填 1 → 平台档案带 feeConfigured=true');
+	assert.strictEqual(savedModels(inst)['deepseek-flash'].feeMultiplier, undefined, '公共价格条目不写倍率');
 	platformHead(row()).props.onClick();
 	rerender(state);
 	rowFeeIn(row(), 0).props.onChange({ target: { value: '' } });
@@ -873,9 +874,9 @@ const USER_SECRET = 'user-42';
 	buttonsByLabel(row(), t('priceSave'))[0].props.onClick();
 	await settle();
 	rerender(state);
-	const blankFee = plain(savedModels(inst)['deepseek-flash']);
-	assert.strictEqual(blankFee.feeMultiplier, undefined, '留空 → feeMultiplier 清掉');
-	assert.strictEqual(blankFee.feeConfigured, undefined, '留空 → feeConfigured 清掉');
+	const blankFee = plain(savedPlatforms()['my-relay'].models).filter((one) => one.model === 'deepseek-flash')[0];
+	assert.strictEqual(blankFee.feeMultiplier, 1, '留空 → 平台档案倍率归一为 1');
+	assert.strictEqual(blankFee.feeConfigured, undefined, '留空 → 平台档案无 feeConfigured');
 	platformHead(row()).props.onClick();
 	rerender(state);
 
@@ -977,7 +978,7 @@ const USER_SECRET = 'user-42';
 		balanceDivisor: null,
 		models: [{ model: 'deepseek-flash', feeMultiplier: 0.02 }]
 	}, '地址为空 = 只按倍率计费；没填的余额字段与请求头**存空**，不塞默认值');
-	assert.strictEqual(savedModels(inst)['deepseek-flash'].feeMultiplier, 0.02, '折扣倍率 0.02 落库');
+	assert.strictEqual(savedModels(inst)['deepseek-flash'].feeMultiplier, undefined, '折扣倍率只存平台档案，不写公共价格条目');
 	assert.strictEqual(postBodies.length, beforeLite + 1, '地址留空仍提交（endpoint 空，交给 Host 保存并在首次查询时探测）');
 	assert.strictEqual(postBodies[postBodies.length - 1].endpoint, '', '地址留空 → POST 空 endpoint');
 	const maggieHead = findAll(maggieRow(), (node) => hasClass(node, 'dsb-model-head'))[0];
@@ -2204,53 +2205,61 @@ console.log('\n===== ⑤ 倍率在「本轮」「总计」生效 / 默认 1 / �
 	const inst = loadClient();
 	const api = inst.api;
 	const t = translator(api);
-	const withMultiplier = (multiplier) => {
-		const entry = plain(CNY_BASE['deepseek-flash']);
-		if (multiplier !== 1) entry.feeMultiplier = multiplier;
-		return { 'deepseek-flash': entry };
-	};
+	const book = () => ({ 'deepseek-flash': plain(CNY_BASE['deepseek-flash']) });
+	const withPlatform = (multiplier) => ({
+		models: book(),
+		relayPlatforms: multiplier === 1 ? {} : {
+			Relay: { endpoint: '', tokenHeader: 'authorization', userIdHeader: '', balancePath: '', currency: '', balanceDivisor: null, models: [{ model: 'deepseek-flash', feeMultiplier: multiplier }] }
+		}
+	});
+	const RELAY = 'relay';
 
-	api.setConfig({ models: withMultiplier(1) });
-	let src = totalSrc(api, [callOf('deepseek-flash', 250000)]);
-	assert.strictEqual(totalText(api, src, t), '总计 ¥1.00', '没有倍率时总计按 1 计');
+	api.setConfig(withPlatform(1));
+	let src = totalSrc(api, [callOf('deepseek-flash', 250000, RELAY)]);
+	assert.strictEqual(totalText(api, src, t), '总计 ¥1.00', '没有平台倍率时总计按 1 计');
 
-	api.setConfig({ models: withMultiplier(2) });
-	src = totalSrc(api, [callOf('deepseek-flash', 250000)]);
-	assert.strictEqual(totalText(api, src, t), '总计 ¥2.00', '总计按模型条目倍率 2 计');
+	api.setConfig(withPlatform(2));
+	src = totalSrc(api, [callOf('deepseek-flash', 250000, RELAY)]);
+	assert.strictEqual(totalText(api, src, t), '总计 ¥2.00', '总计按 relay+model 平台倍率 2 计');
 	const turnSrc = totalSrc(api, [], {
-		sessionUsage: { models: api.snapshot().models, calls: [], current: { calls: [callOf('deepseek-flash', 250000)] }, overflow: {} },
+		sessionModel: { provider: RELAY, model: 'deepseek-flash' },
+		sessionUsage: { models: api.snapshot().models, calls: [], current: { calls: [callOf('deepseek-flash', 250000, RELAY)] }, overflow: {} },
 		lastCostHold: { sessionId: null, turnKey: null, value: 0 }, lastCostTurn: 'turn-1', running: false
 	});
-	assert.strictEqual(lastCostText(api, turnSrc, t), '本轮 ¥2.00', '本轮按模型条目倍率 2 计');
+	assert.strictEqual(lastCostText(api, turnSrc, t), '本轮 ¥2.00', '本轮按 relay+model 平台倍率 2 计');
 
-	const withSub = totalSrc(api, [callOf('deepseek-flash', 250000)], {
+	/* 同一模型：官方 provider 不套平台倍率（provider 决定倍率） */
+	const officialSrc = totalSrc(api, [callOf('deepseek-flash', 250000, 'deepseek-official')]);
+	assert.strictEqual(totalText(api, officialSrc, t), '总计 ¥1.00', '同一模型官方 provider 不套平台倍率');
+
+	const withSub = totalSrc(api, [callOf('deepseek-flash', 250000, RELAY)], {
 		subagent: { session: { ok: true, total: { cost: 1, costByCurrency: { CNY: 1 }, tokens: null } } }
 	});
 	assert.strictEqual(totalText(api, withSub, t), '总计 ¥3.00', '队友金额不再乘倍率');
 
-	/* 欠账补价也乘倍率 */
-	api.setConfig({ models: {} });
+	/* 欠账补价也按 relay+model 平台倍率 */
+	api.setConfig({ models: {}, relayPlatforms: withPlatform(2).relayPlatforms });
 	const debtHold = holdOf();
-	const debtSrc = totalSrc(api, [callOf('deepseek-flash', 250000)], { totalHold: debtHold });
+	const debtSrc = totalSrc(api, [callOf('deepseek-flash', 250000, RELAY)], { totalHold: debtHold });
 	assert.strictEqual(totalText(api, debtSrc, t), '总计 -', '无价时总计给横杠');
-	api.setConfig({ models: withMultiplier(2) });
-	assert.strictEqual(totalText(api, debtSrc, t), '总计 ¥2.00', '欠账补价按条目倍率 2 结算');
+	api.setConfig({ models: book() });
+	assert.strictEqual(totalText(api, debtSrc, t), '总计 ¥2.00', '欠账补价按 relay+model 平台倍率 2 结算');
 
-	/* 改倍率触发总计整份重算：先按 1 结算 → 改 2 → 翻倍且不重复计 */
-	api.setConfig({ models: withMultiplier(1) });
+	/* 改平台倍率触发总计整份重算：先按 1 结算 → 改 2 → 翻倍且不重复计 */
+	api.setConfig(withPlatform(1));
 	const reHold = holdOf();
-	const reCalls = [callOf('deepseek-flash', 250000)];
+	const reCalls = [callOf('deepseek-flash', 250000, RELAY)];
 	const reTick = () => totalText(api, totalSrc(api, reCalls, { totalHold: reHold }), t);
-	assert.strictEqual(reTick(), '总计 ¥1.00', '前置：倍率 1 时结算 ¥1.00');
-	api.setConfig({ models: withMultiplier(2) });
-	assert.strictEqual(reTick(), '总计 ¥2.00', '改倍率后必须重算');
+	assert.strictEqual(reTick(), '总计 ¥1.00', '前置：平台倍率 1 时结算 ¥1.00');
+	api.setConfig(withPlatform(2));
+	assert.strictEqual(reTick(), '总计 ¥2.00', '改平台倍率后必须重算');
 	assert.strictEqual(reTick(), '总计 ¥2.00', '重算后再渲染不得重复计费');
-	console.log('      本轮/总计/欠账都乘条目倍率；默认 1；队友不乘；改倍率重算 ¥1.00→¥2.00 且不重复');
+	console.log('      本轮/总计/欠账按 relay+model 平台倍率；默认 1；队友不乘；官方不套；改倍率重算 ¥1.00→¥2.00 不重复');
 
 	/* 折扣倍率 0.02（用户常见场景）：<1 合法，计价同样相乘 */
-	api.setConfig({ models: withMultiplier(0.02) });
-	src = totalSrc(api, [callOf('deepseek-flash', 250000)]);
-	assert.strictEqual(totalText(api, src, t), '总计 ¥0.02', '倍率 0.02 按折扣价计（¥1.00 × 0.02）');
+	api.setConfig(withPlatform(0.02));
+	src = totalSrc(api, [callOf('deepseek-flash', 250000, RELAY)]);
+	assert.strictEqual(totalText(api, src, t), '总计 ¥0.02', '平台倍率 0.02 按折扣价计（¥1.00 × 0.02）');
 }
 
 /* ====================================================================
@@ -2265,10 +2274,12 @@ console.log('\n===== ⑥ 价格库上报带 feeMultiplier =====');
 	const api = inst.api;
 	const t = translator(api);
 	const entry = plain(CNY_BASE['deepseek-flash']);
-	entry.feeMultiplier = 2;
 	/* v7：条目带内部基准价，但上报给 Host 的 models 里必须剥掉它（Host 只认价格字段） */
 	entry.base = { currency: entry.currency, peak: entry.peak, offPeak: entry.offPeak };
-	api.setConfig({ models: { 'deepseek-flash': entry } });
+	api.setConfig({
+		models: { 'deepseek-flash': entry },
+		relayPlatforms: { Selen: { endpoint: '', tokenHeader: 'authorization', userIdHeader: '', balancePath: '', currency: '', balanceDivisor: null, models: [{ model: 'deepseek-flash', feeMultiplier: 2 }] } }
+	});
 	const bucket = inst.hooks();
 	withHooks(bucket, () => api.StatusBar({
 		t: t, sessionId: 's1',
@@ -2280,11 +2291,13 @@ console.log('\n===== ⑥ 价格库上报带 feeMultiplier =====');
 	const pricePosts = inst.fetchLog.filter((one) => one.url.indexOf('/api/prices') !== -1 && one.init !== undefined && one.init.method === 'POST');
 	assert.strictEqual(pricePosts.length, 1, '底栏应把价格库上报一次');
 	const body = JSON.parse(pricePosts[0].init.body);
-	assert.strictEqual(body.models['deepseek-flash'].feeMultiplier, 2, '价格库上报要带上模型条目的 feeMultiplier');
+	assert.strictEqual(body.models['deepseek-flash'].feeMultiplier, undefined, '公共 models 不再带平台倍率');
 	assert.strictEqual(body.models['deepseek-flash'].base, undefined, '上报 Host 的 models 里不带内部字段 base');
 	assert.deepStrictEqual(body.models['deepseek-flash'].peak, plain(CNY_BASE['deepseek-flash'].peak),
 		'剥掉 base 不影响价格数值');
-	console.log('      POST /api/prices 的 models 里带 feeMultiplier=2');
+	assert.deepStrictEqual(body.platformFees, { Selen: { 'deepseek-flash': 2 } }, 'platformFees 携带平台倍率快照');
+	assert.strictEqual(JSON.stringify(body.platformFees).indexOf('token'), -1, 'platformFees 不含任何凭据字段');
+	console.log('      POST /api/prices 带 platformFees.Selen = { deepseek-flash: 2 }，公共 models 不含平台倍率');
 }
 
 

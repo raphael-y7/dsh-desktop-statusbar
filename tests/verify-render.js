@@ -375,11 +375,11 @@ function renderTree() {
 		'环心数字 .dsb-ring-percent 必须 pointer-events:none（否则挡住圆环按钮的点击/悬停）');
 	assert.ok(/\.dsb-ring-percent\{[^}]*font-size:12px/.test(cssSource), '环心数字必须显式给字号 12px（宿主最小字号放大后靠 transform scale(0.5) 视觉仍是 6px）');
 	assert.ok(/\.dsb-ring-percent\{[^}]*color:/.test(cssSource), '环心数字必须有显式颜色（跟随主题文字色）');
-	assert.ok(/\.dsb-ring-percent\{[^}]*transform:scale\(0?\.5\)/.test(cssSource), '环心数字 transform 必须是 scale(.5)（视觉缩到 6px，不再带 translateY 补偿）');
-	assert.strictEqual(/translateY/.test(cssSource.match(/\.dsb-ring-percent\{[^}]*\}/)[0]), false, '环心数字不再含 translateY（之前偏上，已去掉负的向下补偿）');
+	assert.ok(/\.dsb-ring-percent\{[^}]*transform:translate\(-50%,-50%\) scale\(0?\.5\)/.test(cssSource), '环心数字 transform 必须先用 translate(-50%,-50%) 对齐几何中心，再缩到 6px');
+	assert.strictEqual(/translateY/.test(cssSource.match(/\.dsb-ring-percent\{[^}]*\}/)[0]), false, '环心数字不使用 translateY 微调');
+	assert.ok(/\.dsb-ring-percent\{[^}]*left:50%[^}]*top:50%/.test(cssSource), '环心数字必须以 left/top 50% 为定位锚点');
+	assert.ok(/\.dsb-ring-percent\{[^}]*white-space:nowrap/.test(cssSource), '环心数字必须禁止换行，保证两位数字横排');
 	assert.ok(/\.dsb-ring-percent\{[^}]*transform-origin:center center/.test(cssSource), '环心数字 transform-origin 必须是 center center');
-	assert.ok(/\.dsb-ring-percent\{[^}]*display:flex[^}]*align-items:center[^}]*justify-content:center/.test(cssSource),
-		'环心数字必须用 flex 强制水平+垂直居中（不依赖 SVG 基线）');
 	assert.ok(/\.dsb-ring-wrap\{[^}]*position:relative/.test(cssSource), '外层 .dsb-ring-wrap 必须是相对定位，作为数字覆盖层的定位基准');
 	assert.ok(/\.dsb-ring-wrap\{[^}]*width:14px/.test(cssSource), '外层 .dsb-ring-wrap 尺寸固定 14px');
 	assert.ok(/\.dsb-ring\{[^}]*position:absolute[^}]*inset:0/.test(cssSource), '内层 .dsb-ring SVG 绝对铺满外层');

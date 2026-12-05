@@ -15,7 +15,7 @@ const PLUGIN = path.join(__dirname, '..', 'lib', 'client.js');
 let code = fs.readFileSync(PLUGIN, 'utf8');
 const marker = '\t\texports.apply = apply;';
 code = code.replace(marker,
-	'\t\texports.__test = { contextOccupancy, formatTokensExact, meterView, dashMeter, segmentView, segmentText, contextRing, SEGMENTS };\n' + marker);
+	'\t\texports.__test = { contextOccupancy, formatTokensExact, meterView, dashMeter, resolveMeterHold, segmentView, segmentText, contextRing, SEGMENTS };\n' + marker);
 
 const fakeWindow = {
 	localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
@@ -127,6 +127,29 @@ assert.strictEqual(dashRing.circles[1].props.strokeDashoffset, 2 * Math.PI * 5.5
 assert.strictEqual(dashRing.pct, undefined, '空态环心不渲染数字 span');
 assert.strictEqual(ringParts(api.contextRing(0, 'idle', null, null)).pct, undefined, '没有 labelPercent 数据时环心也不渲染数字');
 
+/* 3.0.9：失败/中断导致 pressure 暂时为空时，当前会话沿用最近一次有效 meterView；
+   换会话或从未取到有效值时给空环（不串旧会话数据）。 */
+const mvA = { percent: 62, used: '620,000', window: '1M', rows: [], segments: [], compact: null };
+const held1 = api.resolveMeterHold({ sessionId: null, view: null }, 's1', mvA);
+assert.strictEqual(held1.view, mvA, '首次取到有效数据 → 直接用');
+assert.strictEqual(held1.hold.sessionId, 's1', 'hold 记下所属会话');
+assert.strictEqual(held1.hold.view, mvA, 'hold 记下有效快照');
+const held2 = api.resolveMeterHold(held1.hold, 's1', null);
+assert.strictEqual(held2.view, mvA, '同一会话暂时缺数据 → 沿用上次有效 meterView');
+assert.strictEqual(held2.hold, held1.hold, '沿用时不改写 hold');
+const zeroView = { percent: 0, used: '0', window: '1.05M', rows: [], segments: [], compact: null };
+const heldZero = api.resolveMeterHold(held1.hold, 's1', zeroView);
+assert.strictEqual(heldZero.view, mvA, '失败状态收到 projectedTokens=0 → 沿用上次有效 meterView');
+const repeatedZero = api.resolveMeterHold(held1.hold, 's1', zeroView);
+assert.strictEqual(repeatedZero.view, mvA, '同一会话已有有效值时，后续 0% 不覆盖历史圆环');
+const held3 = api.resolveMeterHold(held1.hold, 's2', null);
+assert.strictEqual(held3.view, null, '切换 sessionId → 不串用旧会话数据（空环）');
+const mvB = { percent: 30, used: '300,000', window: '1M', rows: [], segments: [], compact: null };
+const held4 = api.resolveMeterHold(held1.hold, 's2', mvB);
+assert.strictEqual(held4.view, mvB, '新会话取到有效数据 → 用自己的');
+assert.strictEqual(held4.hold.sessionId, 's2', 'hold 更新到新会话');
+console.log('= 暂时缺数据/失败 0% 沿用上次有效 meterView；换会话不串数据');
+
 /* ------------------------------------------------------------- 段渲染 */
 const baseSrc = {
 	usage: { uncachedInputTokens: 29631, cacheReadTokens: 1900000, cacheWriteTokens: 0, outputTokens: 41007 },
@@ -206,7 +229,14 @@ assert.ok(source.includes('.dsb-ring-btn:hover,.dsb-ring-btn[aria-expanded="true
 assert.ok(source.includes('addEventListener("click", onDocClick)'), '点别处收起面板');
 assert.ok(source.includes('onMouseEnter:'), '悬停气泡：鼠标移到段上给活跃总览');
 assert.ok(source.includes('|| dashMeter()'), '拿不到占用数据时兜底成空环，不整块消失');
-console.log('= 点击范围灰底、点别处收起、悬停给活跃总览');
+/* 3.0.9 圆环数字定位：绝对 50% 锚点 + translate(-50%,-50%)，以几何中心对齐，不再用 flex 基线居中 */
+assert.ok(source.includes('.dsb-ring-percent{position:absolute;left:50%;top:50%'), '环心数字用绝对 50% 锚点');
+assert.ok(source.includes('transform:translate(-50%,-50%) scale(0.5)'), '环心数字用 translate(-50%,-50%) 居中');
+assert.ok(source.indexOf('.dsb-ring-percent{position:absolute;inset:0;display:flex') === -1, '环心不再用 flex 居中（旧写法已移除）');
+const posRing = ringParts(api.contextRing(62, 'idle', null, 62));
+assert.strictEqual(String(posRing.wrap.props.className).indexOf('dsb-ring-wrap'), 0, '数字与 SVG 同挂在外层 wrap');
+assert.strictEqual(posRing.pct.type, 'span', '环心数字是 wrap 内的 span（可被绝对定位到中心）');
+console.log('= 点击范围灰底、点别处收起、悬停给活跃总览；环心数字几何居中');
 
 console.log('');
 console.log('CONTEXT METER CHECKS PASSED');
