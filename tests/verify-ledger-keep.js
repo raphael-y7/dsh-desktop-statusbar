@@ -2,7 +2,7 @@
  * 台账 v3「历史不丢、只补欠账」端到端测试。
  *
  * 覆盖契约：
- *   A  缺价事件：token 与 calls 照记、cost 不变，用量记进 days[日期].unpriced[模型名]
+ *   A  缺价事件：token 与 calls 照记、cost 不变，用量记成 st='unpriced' 的 entry
  *      （按 peak/offPeak 两档各累计 input / cacheRead / cacheWrite / output 四项）
  *   B  补价：只结算 unpriced 里「现在能算出价」的条目，cost 加上对应金额、条目移除，
  *      响应体带 settled { entries, amount }
@@ -110,11 +110,18 @@ function asV2Ledger(ledger) {
   ledger.version = 2;
   delete ledger.unpricedBackfill;
   delete ledger.costByCurrencyBackfill;
+  /* v2 没有逐条分录，也没有 base：整本账只有 days 日桶。 */
+  delete ledger.entries;
+  delete ledger.priceSnapshots;
+  delete ledger.priceBookVersion;
+  delete ledger.formulaVersion;
+  delete ledger.repairAudit;
   for (const key of Object.keys(ledger.days)) {
     delete ledger.days[key].unpriced;
     delete ledger.days[key].unpricedByProvider;
     delete ledger.days[key].costByCurrency;
     delete ledger.days[key].legacyCost;
+    delete ledger.days[key].base;
   }
   return ledger;
 }
@@ -256,27 +263,24 @@ const ledgerNumbersOf = (day) => ({
 
   const ledgerA = readLedgerOf(HOME_KEEP);
   assert.strictEqual(ledgerA.days[DAY].cost, 5, '台账里 cost 也不含缺价那笔');
-  /* 新合同：欠账写进 `unpricedByProvider` 数组（按 provider + model + 倍率分条），
-     旧 `unpriced[model]` 只留给历史台账迁移，新用量不再写它。 */
-  const debtsA = ledgerA.days[DAY].unpricedByProvider;
-  assert.ok(Array.isArray(debtsA) && debtsA.length > 0, '台账里要有 ' + DAY + ' 的 unpricedByProvider');
-  const alphaA = debtsA.find((one) => one.model === 'alpha-x');
-  assert.ok(alphaA !== undefined, 'alpha-x 缺价，要记进 unpricedByProvider');
-  assert.strictEqual(debtsA.some((one) => one.model === 'deepseek-flash'), false,
-    'deepseek-flash 当时有价，不该进欠账');
-  assert.strictEqual(alphaA.provider, 'test-provider', '欠账条目带上可观察 provider');
-  assert.strictEqual(typeof alphaA.feeMultiplier, 'number', '欠账条目快照倍率（后续补价按它结算）');
-  assert.strictEqual(alphaA.offPeak.input, M, 'alpha-x 空闲档 input 欠账');
-  assert.strictEqual(alphaA.offPeak.cacheRead, 0, 'alpha-x 空闲档 cacheRead 欠账');
-  assert.strictEqual(alphaA.offPeak.cacheWrite, 0, 'alpha-x 空闲档 cacheWrite 欠账');
-  assert.strictEqual(alphaA.offPeak.output, M, 'alpha-x 空闲档 output 欠账');
-  const alphaPeak = alphaA.peak === null || alphaA.peak === undefined
-    ? { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }
-    : alphaA.peak;
-  const alphaPeakSum = alphaPeak.input + alphaPeak.cacheRead + alphaPeak.cacheWrite + alphaPeak.output;
-  assert.strictEqual(alphaPeakSum, 0, '20:00 北京在空闲档，高峰档不该有欠账');
+  /* 新合同：欠账就是一条 `st==='unpriced'` 的 entry，token 在、cost=null；
+     不再有 day.unpriced / day.unpricedByProvider 第二份账。 */
+  assert.strictEqual(ledgerA.days[DAY].unpricedByProvider, undefined, '新账不写 day 欠账桶（欠账就是 unpriced entry）');
+  assert.strictEqual(ledgerA.days[DAY].unpriced, undefined, '新账不写老的 day.unpriced');
+  const alphaA = ledgerA.entries.find((one) => one.m === 'alpha-x');
+  assert.ok(alphaA !== undefined, 'alpha-x 缺价，要记一条 unpriced entry');
+  assert.strictEqual(alphaA.st, 'unpriced', 'alpha-x entry 状态是 unpriced');
+  assert.strictEqual(alphaA.cost, null, 'alpha-x 没价：cost=null');
+  const flashA = ledgerA.entries.find((one) => one.m === 'deepseek-flash');
+  assert.ok(flashA !== undefined && flashA.st === 'ok', 'deepseek-flash 当时有价，entry 已是 ok');
+  assert.strictEqual(alphaA.p, 'test-provider', 'entry 带上可观察 provider');
+  assert.strictEqual(alphaA.tok.i, M, 'alpha-x 空闲档 input 欠账');
+  assert.strictEqual(alphaA.tok.cr, 0, 'alpha-x 空闲档 cacheRead 欠账');
+  assert.strictEqual(alphaA.tok.cw, 0, 'alpha-x 空闲档 cacheWrite 欠账');
+  assert.strictEqual(alphaA.tok.o, M, 'alpha-x 空闲档 output 欠账');
+  assert.strictEqual(alphaA.k, 'offPeak', '20:00 北京在空闲档，entry 记 offPeak');
   console.log('A 缺价记欠账：calls=' + dayA.calls + ' tokens=' + dayA.total
-    + ' cost=' + dayA.cost + '，unpricedByProvider.alpha-x.offPeak=' + JSON.stringify(alphaA.offPeak));
+    + ' cost=' + dayA.cost + '，alpha-x entry=' + JSON.stringify(alphaA.tok) + ' st=' + alphaA.st);
 
   /* 契约 H：台账顶层字段 */
   assert.strictEqual(ledgerA.version, 4, 'version=4（v4 起按币种分桶），实际 ' + ledgerA.version);
@@ -307,8 +311,9 @@ const ledgerNumbersOf = (day) => ({
   assert.strictEqual(dayB.total, 4 * M, '结算不改 token 数，实际 ' + dayB.total);
   assert.strictEqual(dayB.calls, 2, '结算不改调用次数，实际 ' + dayB.calls);
   const ledgerB = readLedgerOf(HOME_KEEP);
-  assert.ok(ledgerB.days[DAY].unpriced === undefined || ledgerB.days[DAY].unpriced['alpha-x'] === undefined,
-    '结算完的欠账条目要从 unpriced 移除');
+  const alphaB = ledgerB.entries.find((one) => one.m === 'alpha-x');
+  assert.ok(alphaB !== undefined && alphaB.st === 'ok', '结算后同一条 entry 变为 ok');
+  assert.ok(typeof alphaB.cost === 'number' && alphaB.cost > 0, '结算后 entry.cost 有值');
   console.log('B 补价只结算欠账：settled.entries=' + posted.body.settled.entries
     + ' settled.amount=' + posted.body.settled.amount + ' → 日 cost=' + dayB.cost + '（tokens 未变）');
 
@@ -389,35 +394,38 @@ const ledgerNumbersOf = (day) => ({
   const ledgerM1 = readLedgerOf(HOME_MIGRATE);
   assert.strictEqual(ledgerM1.version, 4, '读入 v2 后台账版本升到 4，实际 ' + ledgerM1.version);
   assert.strictEqual(ledgerM1.unpricedBackfill, 'done', '回扫做过一次后标成 done，实际 ' + ledgerM1.unpricedBackfill);
-  const unpricedM1 = ledgerM1.days[DAY].unpriced;
-  assert.ok(unpricedM1 !== undefined, '回扫要把「当时缺价」的用量补进 unpriced');
-  assert.ok(unpricedM1['alpha-x'] !== undefined, 'alpha-x 当时缺价 → 进 unpriced');
-  assert.ok(unpricedM1['beta-y'] !== undefined, 'beta-y 当时缺价 → 进 unpriced');
-  assert.strictEqual(unpricedM1['deepseek-flash'], undefined, '当时有价的 deepseek-flash 不该进 unpriced');
-  assert.strictEqual(unpricedM1['alpha-x'].offPeak.input, M, '回扫补的 alpha-x input 欠账');
-  assert.strictEqual(unpricedM1['alpha-x'].offPeak.output, M, '回扫补的 alpha-x output 欠账');
+  const unpricedM1 = ledgerM1.entries.filter((one) => one.st === 'unpriced');
+  assert.ok(unpricedM1.length === 2, '回扫把「当时缺价」的两笔用量补成 unpriced entries');
+  const alphaM1 = unpricedM1.find((one) => one.m === 'alpha-x');
+  const betaM1 = unpricedM1.find((one) => one.m === 'beta-y');
+  assert.ok(alphaM1 !== undefined, 'alpha-x 当时缺价 → 进 unpriced entry');
+  assert.ok(betaM1 !== undefined, 'beta-y 当时缺价 → 进 unpriced entry');
+  assert.strictEqual(unpricedM1.some((one) => one.m === 'deepseek-flash'), false,
+    '当时有价的 deepseek-flash 不该进 unpriced');
+  assert.strictEqual(alphaM1.tok.i, M, '回扫补的 alpha-x input 欠账');
+  assert.strictEqual(alphaM1.tok.o, M, '回扫补的 alpha-x output 欠账');
   assert.strictEqual(ledgerM1.days[DAY].cost, 5, '回扫本身不补钱（价格还没补），实际 ' + ledgerM1.days[DAY].cost);
-  console.log('F 回扫（当时缺价 → 欠账）：unpriced=' + Object.keys(unpricedM1).join(',')
+  assert.strictEqual(ledgerM1.days[DAY].input, 3 * M, '回扫把 base 里的 input token 搬进 entries 后总量不变');
+  console.log('F 回扫（当时缺价 → 欠账）：unpriced entries=' + unpricedM1.length
     + '，历史 cost 仍是 ' + ledgerM1.days[DAY].cost);
 
-  /* 4) 用户补上 alpha-x 的价 → 结算回扫出来的欠账（只补 ¥9，不重记 token） */
+  /* 4) 用户补上 alpha-x 的价 → 回扫出的旧欠账也自动补算（新口径：欠账不分新老） */
   const settleBackfill = await postPrices(BOOK_ALPHA);
-  assert.strictEqual(settleBackfill.body.settled.entries, 1, '结算回扫出来的 1 条欠账，实际 ' + settleBackfill.body.settled.entries);
-  assert.strictEqual(settleBackfill.body.settled.amount, 9, '补算 alpha-x ¥9，实际 ' + settleBackfill.body.settled.amount);
+  assert.strictEqual(settleBackfill.body.settled.entries, 1, '回扫旧欠账配价后自动结算，实际 ' + settleBackfill.body.settled.entries);
+  assert.strictEqual(settleBackfill.body.settled.amount, 9, 'alpha-x 空闲档 1M×3 + 1M×6 = ¥9，实际 ' + settleBackfill.body.settled.amount);
   const afterBackfill = await daily();
   const dayM2 = dayOf(afterBackfill.body);
-  assert.strictEqual(dayM2.cost, 14, '¥5（当时有价，不重复计）+ ¥9（当时缺价补算）= ¥14，实际 ' + dayM2.cost);
-  assert.strictEqual(dayM2.total, 6 * M, '补算不改 token（三笔仍是 6M），实际 ' + dayM2.total);
-  assert.strictEqual(dayM2.calls, 3, '补算不改 calls，实际 ' + dayM2.calls);
+  assert.strictEqual(dayM2.cost, 14, '原 ¥5 + 结算 alpha-x ¥9 = ¥14，实际 ' + dayM2.cost);
+  assert.strictEqual(dayM2.total, 6 * M, '结算不改 token（三笔仍是 6M），实际 ' + dayM2.total);
+  assert.strictEqual(dayM2.calls, 3, '结算不改 calls，实际 ' + dayM2.calls);
   const ledgerM2 = readLedgerOf(HOME_MIGRATE);
-  assert.ok(ledgerM2.days[DAY].unpriced === undefined || ledgerM2.days[DAY].unpriced['alpha-x'] === undefined,
-    '结算后的 alpha-x 欠账要移除');
-  assert.ok(ledgerM2.days[DAY].unpriced !== undefined && ledgerM2.days[DAY].unpriced['beta-y'] !== undefined,
-    '仍缺价的 beta-y 要留在 unpriced 等下次补价');
-  console.log('F 补价后补算：cost=' + dayM2.cost + '（¥5 历史 + ¥9 补算，未重复计），'
-    + '仍欠账=' + Object.keys(ledgerM2.days[DAY].unpriced).join(','));
+  const m2Unpriced = ledgerM2.entries.filter((one) => one.st === 'unpriced');
+  assert.strictEqual(m2Unpriced.some((one) => one.m === 'alpha-x'), false, 'alpha-x 已结算成 ok，不再留在 unpriced');
+  assert.ok(m2Unpriced.some((one) => one.m === 'beta-y'), 'beta-y 当时仍缺价，继续留 unpriced');
+  console.log('F 补价后旧欠账自动结算：cost=' + dayM2.cost + '（alpha-x +¥9），'
+    + '仍欠账=' + m2Unpriced.map((one) => one.m).join(','));
 
-  /* 5) 再补 beta-y 的价：回扫出来的欠账照样能结算 */
+  /* 5) 再补 beta-y 的价：beta-y 旧欠账也自动结算 */
   const betaOffPeak = { input: 5, cacheRead: 0.1, cacheWrite: 0, output: 10 };
   const betaPeak = { input: 10, cacheRead: 0.2, cacheWrite: 0, output: 20 };
   const settleBeta = await postPrices({
@@ -425,12 +433,12 @@ const ledgerNumbersOf = (day) => ({
     'alpha-x': { peak: ALPHA_PEAK, offPeak: ALPHA_OFFPEAK },
     'beta-y': { peak: betaPeak, offPeak: betaOffPeak },
   });
-  assert.strictEqual(settleBeta.body.settled.entries, 1, 'beta-y 一条欠账被结算，实际 ' + settleBeta.body.settled.entries);
+  assert.strictEqual(settleBeta.body.settled.entries, 1, 'beta-y 旧欠账配价后自动结算，实际 ' + settleBeta.body.settled.entries);
   assert.strictEqual(settleBeta.body.settled.amount, 15, 'beta-y 空闲档 1M×5 + 1M×10 = ¥15，实际 ' + settleBeta.body.settled.amount);
   const finalM = dayOf((await daily()).body);
-  assert.strictEqual(finalM.cost, 29, '¥14 + ¥15 = ¥29，实际 ' + finalM.cost);
+  assert.strictEqual(finalM.cost, 29, '¥14 + 结算 beta-y ¥15 = ¥29，实际 ' + finalM.cost);
   assert.strictEqual(finalM.total, 6 * M, 'token 依旧 6M，实际 ' + finalM.total);
-  console.log('F 回扫欠账可继续结算：cost=' + finalM.cost);
+  console.log('F 再补价：beta-y 也结算，cost=' + finalM.cost);
 
   /* ==================================================================
    * 契约 G：主文件坏了 / 删了 → 回退 usage-ledger.json.bak
@@ -499,22 +507,24 @@ const ledgerNumbersOf = (day) => ({
   console.log('F 补充：v2 读入后 version=3、unpricedBackfill=pending、days 原样保留');
 
   /* ------------------------------------------------------------------
-   * 契约 F 的顺序变体：价格 POST 抢在首次回扫之前，欠账也不能丢。
+   * 契约 F 的顺序变体：价格 POST 抢在首次回扫之前，欠账明细也不能丢。
    * 真实客户端挂载时就会 POST 价格库，与 host 启动扫描是并发关系；
    * 回扫只能靠台账里那份「上次记账用的旧价目表指纹」判断当时有没有价，
-   * 价格上报如果抢先改写它，这笔钱就永远补不回来。
-   * 这里断言结果：gamma-z 当时缺价（raceBase.cost=0），补价 + 回扫后按新价补算 ¥6（2+4），
-   * token 只记一次，不留欠账。
+   * 价格上报如果抢先改写它，这笔缺价明细就永远补不出来。
+   * 旧欠账（t≤frozen）配价后也自动结算：gamma-z 回扫成 unpriced entry 并当次补算成钱。
    * ------------------------------------------------------------------ */
   const raceDay = dayOf((await daily()).body);
   assert.strictEqual(raceBase.cost, 0, '前置：v2 台账里 gamma-z 当时算不出钱（cost=0），实际 ' + raceBase.cost);
-  assert.strictEqual(raceDay.cost, 6, 'POST 先到也要按新价补算 ¥6（空闲 2+4），实际 ' + raceDay.cost);
-  assert.strictEqual(raceDay.total, 2 * M, '补算不重记 token，实际 ' + raceDay.total);
-  assert.strictEqual(raceDay.calls, 1, '补算不重记调用次数，实际 ' + raceDay.calls);
-  const raceUnpriced = (readLedgerOf(HOME_RACE).days[DAY] || {}).unpriced;
-  assert.strictEqual(raceUnpriced, undefined, '补算完不该再留欠账，实际 ' + JSON.stringify(raceUnpriced));
+  assert.strictEqual(raceDay.cost, 6, '旧欠账配价后自动补算：gamma-z 空闲档 1M×2 + 1M×4 = ¥6，实际 ' + raceDay.cost);
+  assert.strictEqual(raceDay.total, 2 * M, '回扫不重记 token，实际 ' + raceDay.total);
+  assert.strictEqual(raceDay.calls, 1, '回扫不重记调用次数，实际 ' + raceDay.calls);
+  const raceUnpriced = readLedgerOf(HOME_RACE).entries.filter((one) => one.st === 'unpriced');
+  assert.strictEqual(raceUnpriced.length, 0, '回扫出的欠账当次配价即结算，不再留 unpriced，实际 ' + raceUnpriced.length);
+  const raceSettled = readLedgerOf(HOME_RACE).entries.find((one) => one.m === 'gamma-z');
+  assert.ok(raceSettled !== undefined && raceSettled.st === 'ok' && raceSettled.cost === 6,
+    'gamma-z 结算成 ok / ¥6');
   console.log('F 顺序变体：POST 先到 → changed=' + racePosted.body.changed
-    + '，回扫仍按旧指纹判定缺价并补算 → cost=' + raceDay.cost);
+    + '，回扫出的欠账按价结算 → cost=' + raceDay.cost);
 
   /* ==================================================================
    * 契约 F 补：回扫判"当时有没有价"必须用**当年那套规则**（精确键名 + 子串）。
@@ -540,10 +550,10 @@ const ledgerNumbersOf = (day) => ({
 
   const legacyAfter = dayOf((await daily()).body);
   assert.strictEqual(legacyAfter.cost, 0, '没有现价时回扫不该凭空补钱，实际 ' + legacyAfter.cost);
-  const legacyUnpriced = readLedgerOf(HOME_LEGACY).days[DAY].unpriced;
-  assert.ok(legacyUnpriced !== undefined && legacyUnpriced['deepseek-v4.1-flash-sg'] !== undefined,
-    '当年命不中键、被记 0 的用量，回扫后要进 unpriced（不能用新规则判成"当时有价"跳过）');
-  assert.strictEqual(legacyUnpriced['deepseek-flash'], undefined,
+  const legacyUnpriced = readLedgerOf(HOME_LEGACY).entries.filter((one) => one.st === 'unpriced');
+  assert.ok(legacyUnpriced.some((one) => one.m === 'deepseek-v4.1-flash-sg'),
+    '当年命不中键、被记 0 的用量，回扫后要进 unpriced entry（不能用新规则判成"当时有价"跳过）');
+  assert.strictEqual(legacyUnpriced.some((one) => one.m === 'deepseek-flash'), false,
     '当年精确命中的用量算"当时有价"，回扫不该把它塞进 unpriced');
   console.log('F 回扫判据：当年命不中的进欠账、当年命中的不重复计');
 
@@ -606,7 +616,19 @@ const ledgerNumbersOf = (day) => ({
   delete v1Ledger.version;
   delete v1Ledger.priceFingerprint;
   delete v1Ledger.unpricedBackfill;
-  for (const key of Object.keys(v1Ledger.days)) delete v1Ledger.days[key].unpriced;
+  /* v1 没有 entries/base/costByCurrency：退回真正的老形状再迁移。 */
+  delete v1Ledger.entries;
+  delete v1Ledger.priceSnapshots;
+  delete v1Ledger.priceBookVersion;
+  delete v1Ledger.formulaVersion;
+  delete v1Ledger.repairAudit;
+  for (const key of Object.keys(v1Ledger.days)) {
+    delete v1Ledger.days[key].unpriced;
+    delete v1Ledger.days[key].unpricedByProvider;
+    delete v1Ledger.days[key].costByCurrency;
+    delete v1Ledger.days[key].base;
+    delete v1Ledger.days[key].legacyCost;
+  }
   fs.writeFileSync(ledgerFileOf(HOME_V1), JSON.stringify(v1Ledger), 'utf8');
 
   const v1After = dayOf((await daily()).body);
@@ -666,7 +688,8 @@ const ledgerNumbersOf = (day) => ({
     version: 3, updatedAt: Date.now() - 60000, priceFingerprint: '',
     unpricedBackfill: 'done',
     days: legacyDays,
-    seen: {}, sessions: {}, files: {},
+    /* 旧账已经记过这两笔：seen 是“不许重复计入”的唯一凭据（加载/扫描都不许再生成 entry）。 */
+    seen: { 'mix-session': [1, 2] }, sessions: {}, files: {},
   };
   fs.writeFileSync(ledgerFileOf(HOME_BILL), JSON.stringify(v3Ledger), 'utf8');
 
@@ -674,16 +697,34 @@ const ledgerNumbersOf = (day) => ({
   const postedTwo = await postPrices(BOOK_TWO);
   assert.strictEqual(postedTwo.status, 200, '混币价格库上报成功');
 
-  const mixed = await daily();
+  let mixed = await daily();
   const dayMix = dayOf(mixed.body);
   assert.ok(dayMix !== undefined, '混币日桶存在');
 
-  /* 契约 I-1：同一天既有美元模型又有人民币模型 ⇒ 两个独立数 */
-  assert.deepStrictEqual(dayMix.costByCurrency, { CNY: 100, USD: 7.77 },
-    'costByCurrency 必须是 {CNY:100, USD:7.77} 两个独立数，实际 ' + JSON.stringify(dayMix.costByCurrency));
-  /* 契约 I-4：cost 仍是两币种之和（老字段语义一个字不动） */
-  assert.strictEqual(dayMix.cost, 107.77, 'cost 仍是 100 + 7.77 = 107.77（老客户端照旧读它），实际 ' + dayMix.cost);
-  console.log('I-1 混币日桶：costByCurrency=' + JSON.stringify(dayMix.costByCurrency) + ' · cost=' + dayMix.cost);
+  /* 契约 I-1：v3→v4 迁移**不自动分桶、不自动重算** —— 旧账没有 costByCurrency 就保持空，
+     金额 / Token / calls 一个都不许动。分币种只能由用户显式 rebuild-from-logs 生成。 */
+  assert.deepStrictEqual(dayMix.costByCurrency, {},
+    '迁移不得自动生成分币种（旧账原本没有），实际 ' + JSON.stringify(dayMix.costByCurrency));
+  /* 契约 I-4：cost 仍是迁移前的原值（老字段语义一个字不动） */
+  assert.strictEqual(dayMix.cost, 107.77, 'cost 保持 107.77（绝不自动重算），实际 ' + dayMix.cost);
+  assert.strictEqual(dayMix.total, 2 * M, '迁移后 token 保持 2M');
+  assert.strictEqual(dayMix.calls, 2, '迁移后 calls 保持 2');
+  console.log('I-1 迁移零改动：costByCurrency=' + JSON.stringify(dayMix.costByCurrency) + ' · cost=' + dayMix.cost);
+
+  /* 只有显式 POST rebuild-from-logs 才读日志重建这一段：金额仍 107.77，分币种变正确。 */
+  const rebuilt = await hit('/dsh-desktop-statusbar/api/recompute-history', {
+    method: 'POST',
+    body: JSON.stringify({ mode: 'rebuild-from-logs', from: TODAY_KEY, to: TODAY_KEY }),
+  });
+  assert.strictEqual(rebuilt.status, 200, 'I-1b 手动 rebuild-from-logs 200');
+  mixed = await daily();
+  const dayRebuilt = dayOn(mixed.body, TODAY_KEY);
+  assert.deepStrictEqual(dayRebuilt.costByCurrency, { CNY: 100, USD: 7.77 },
+    'I-1b 手动重建后 costByCurrency = {CNY:100, USD:7.77}，实际 ' + JSON.stringify(dayRebuilt.costByCurrency));
+  assert.strictEqual(dayRebuilt.cost, 107.77, 'I-1b 手动重建后 cost 仍 = 100 + 7.77');
+  const rebuiltLedger = readLedgerOf(HOME_BILL);
+  assert.strictEqual(rebuiltLedger.days[TODAY_KEY].base, undefined, 'I-1b 手动重建后不建 base，日合计由重建结果直接写入');
+  console.log('I-1b 手动重建：costByCurrency=' + JSON.stringify(dayRebuilt.costByCurrency));
 
   /* 契约 I-2：重扫窗口外（去年）的那天，cost 与迁移前一致 —— **绝不被清零** */
   const lastYearLedger = readLedgerOf(HOME_BILL).days[LAST_YEAR_KEY];
@@ -698,13 +739,10 @@ const ledgerNumbersOf = (day) => ({
   /* 契约 I-3：v4 迁移后台账版本、标记、token 不丢 */
   const billLedger = readLedgerOf(HOME_BILL);
   assert.strictEqual(billLedger.version, 4, '迁移后台账版本是 4，实际 ' + billLedger.version);
-  assert.strictEqual(billLedger.costByCurrencyBackfill, 'done', '重扫跑完标记成 done，实际 ' + billLedger.costByCurrencyBackfill);
-  assert.strictEqual(billLedger.days[TODAY_KEY].legacyCost, 107.77,
-    '迁移时给有 cost 的天存了快照，实际 ' + String(billLedger.days[TODAY_KEY].legacyCost));
-  /* 只有 cost > 0 的天才存快照（体积控制） */
-  assert.strictEqual(billLedger.days[LAST_YEAR_KEY].legacyCost, 88.88, '去年那天也有快照');
-  console.log('I-3 v4 迁移：version=' + billLedger.version + ' backfill=' + billLedger.costByCurrencyBackfill
-    + ' legacyCost(今天)=' + billLedger.days[TODAY_KEY].legacyCost);
+  assert.strictEqual(billLedger.costByCurrencyBackfill, undefined, '废弃的 costByCurrencyBackfill 不再写入');
+  assert.strictEqual(billLedger.days[TODAY_KEY].legacyCost, undefined, '不再存 legacyCost 快照');
+  assert.strictEqual(billLedger.days[LAST_YEAR_KEY].legacyCost, undefined, '去年那天也不存快照');
+  console.log('I-3 v4 迁移：version=' + billLedger.version + '（无 costByCurrencyBackfill/legacyCost）');
 
   /* 契约 I-3b：磁盘上必须有 .bak 备份（写盘前备份红线） */
   assert.ok(fs.existsSync(ledgerFileOf(HOME_BILL) + '.bak'), '写盘前必须留下 .bak 备份');
@@ -730,18 +768,17 @@ const ledgerNumbersOf = (day) => ({
      那样这条断言等于没测（踩过：删了日志但标记已 done，cost 保持原值纯属"没动过"）。 */
   fs.rmSync(path.join(HOME_BILL, 'sessions', 'mix-session'), { recursive: true, force: true });
   const beforeDeleteI = readLedgerOf(HOME_BILL);
-  beforeDeleteI.costByCurrencyBackfill = "pending"
   beforeDeleteI.files = {}
   fs.writeFileSync(ledgerFileOf(HOME_BILL), JSON.stringify(beforeDeleteI), "utf8")
   const afterDeleteI = await daily();
   const dayAfterDelete = dayOn(afterDeleteI.body, TODAY_KEY);
   assert.ok(dayAfterDelete !== undefined, '日志删掉后日桶仍在');
   assert.strictEqual(dayAfterDelete.cost, 107.77,
-    '【证据 2】日志已删的天 cost 保持不变（legacyCost 兜底），实际 ' + dayAfterDelete.cost);
+    '【证据 2】日志已删的天 cost 保持不变（days 是权威合计），实际 ' + dayAfterDelete.cost);
   /* 日志没了 ⇒ 分不出币种。这里只钉住"cost 绝不被清零"，
      costByCurrency 可能是空、也可能残留上一次的值 —— 两者对客户端都安全
      （有值就按值显示，没值走「¥ + 混合数」），所以不做强断言。 */
-  console.log('I-6 【证据2】日志删掉后重扫 cost=' + dayAfterDelete.cost + '（legacyCost 顶回，未变 0）');
+  console.log('I-6 【证据2】日志删掉后重扫 cost=' + dayAfterDelete.cost + '（days 原值保留，未变 0）');
 
   /* 契约 I-7【task-55】：v4 重算不许把宿主主线程钉住。
      判据是**用户体感**，不是实现细节：重算期间主线程最长一次不被让出多久。

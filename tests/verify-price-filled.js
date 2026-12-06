@@ -704,15 +704,12 @@ const DAY = (() => {
 		const file = path.join(HOME, 'dsh-status-bar', 'usage-ledger.json');
 		if (fs.existsSync(file) !== true) return {};
 		const ledger = JSON.parse(fs.readFileSync(file, 'utf8'));
-		const day = ledger.days === undefined ? undefined : ledger.days[DAY];
-		if (day === undefined) return {};
+		const entries = Array.isArray(ledger.entries) ? ledger.entries : [];
 		const out = {};
-		const legacy = day.unpriced === undefined || day.unpriced === null ? {} : day.unpriced;
-		for (const name of Object.keys(legacy)) out[name] = legacy[name];
-		const debts = Array.isArray(day.unpricedByProvider) ? day.unpricedByProvider : [];
-		for (const debt of debts) {
-			if (debt === null || typeof debt !== 'object' || typeof debt.model !== 'string') continue;
-			if (out[debt.model] === undefined) out[debt.model] = debt;
+		for (const entry of entries) {
+			if (entry === null || typeof entry !== 'object' || entry.st !== 'unpriced') continue;
+			if (typeof entry.m !== 'string') continue;
+			if (out[entry.m] === undefined) out[entry.m] = entry;
 		}
 		return out;
 	};

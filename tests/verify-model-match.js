@@ -260,14 +260,13 @@ function writeSessionLog(sessionId, model) {
     const day = payload.body.days.filter((d) => d.date === DAY)[0];
     assert.ok(day !== undefined, '有 ' + DAY + ' 的日桶（' + one.name + '）');
     const ledger = JSON.parse(fs.readFileSync(path.join(HOME, 'dsh-status-bar', 'usage-ledger.json'), 'utf8'));
-    /* 新用量写 `unpricedByProvider` 数组，历史台账迁移下来的旧 `unpriced[model]` 仍保留；
-       这里汇总成「有欠账的模型名集合」，断言只关心该模型有没有进欠账。 */
-    const ledgerDay = ledger.days[DAY] || {};
+    /* 欠账就是 `st==='unpriced'` 的 entry（唯一真相）：汇总成「有欠账的模型名集合」，
+       断言只关心该模型有没有进欠账。 */
     const debtModels = new Set();
-    const legacyUnpriced = ledgerDay.unpriced === undefined || ledgerDay.unpriced === null ? {} : ledgerDay.unpriced;
-    for (const name of Object.keys(legacyUnpriced)) debtModels.add(name);
-    for (const debt of (Array.isArray(ledgerDay.unpricedByProvider) ? ledgerDay.unpricedByProvider : [])) {
-      if (debt !== null && typeof debt === 'object' && typeof debt.model === 'string') debtModels.add(debt.model);
+    for (const entry of (Array.isArray(ledger.entries) ? ledger.entries : [])) {
+      if (entry !== null && typeof entry === 'object' && entry.st === 'unpriced' && typeof entry.m === 'string') {
+        debtModels.add(entry.m);
+      }
     }
     const hasUnpriced = debtModels.has(one.model);
     if (one.expect === null) {

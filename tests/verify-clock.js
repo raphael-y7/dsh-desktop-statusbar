@@ -22,6 +22,9 @@ const intervals = [];
 const cleared = [];
 const timeouts = [];
 const clearedTimeouts = [];
+/* M4 回归用：记录渲染期间发起过的 fetch URL，用来断言普通模型名不会触发 magpie 档位轮询
+   （即 magpieRouteActive 走了 false 分支）。 */
+const fetchedUrls = [];
 
 const fakeWindow = {
 	localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
@@ -29,7 +32,7 @@ const fakeWindow = {
 	clearInterval: (id) => { cleared.push(id); },
 	setTimeout: (fn, ms) => { const id = timeouts.length + 1; timeouts.push({ id, ms, fn }); return id; },
 	clearTimeout: (id) => { clearedTimeouts.push(id); },
-	fetch: () => Promise.resolve({ json: () => Promise.resolve({ ok: false, reason: 'test' }) })
+	fetch: (url) => { fetchedUrls.push(typeof url === 'string' ? url : String(url)); return Promise.resolve({ json: () => Promise.resolve({ ok: false, reason: 'test' }) }); }
 };
 
 let captured = null;
@@ -72,12 +75,13 @@ const t = (key, params) => {
 	return out;
 };
 
-function renderBar({ running, timeRange, stats, error }) {
+function renderBar({ running, timeRange, stats, error, model }) {
 	intervals.length = 0;
 	cleared.length = 0;
 	timeouts.length = 0;
 	clearedTimeouts.length = 0;
 	cleanups.length = 0;
+	fetchedUrls.length = 0;
 	activeEffect = null;
 	const tree = api.StatusBar({
 		t,
@@ -85,6 +89,8 @@ function renderBar({ running, timeRange, stats, error }) {
 		useProjection: (name) => {
 			if (name === 'desktopStatusbarActiveTime') return timeRange;
 			if (name === 'sessionStats') return stats;
+			/* M4 回归：把「当前会话模型」投影喂进来（默认 undefined = 未提供，行为与旧用例一致） */
+			if (name === 'desktopStatusbarModel') return model;
 			/* 圆环要占用数据才出现：给它一份，测颜色类 */
 			if (name === 'contextPressure') return { pressureTokens: 620000, contextWindow: 1000000 };
 			if (name === 'contextBreakdown') return { systemTokens: 1900, toolsTokens: 7300, messageTokens: 181000 };
@@ -97,7 +103,7 @@ function renderBar({ running, timeRange, stats, error }) {
 	/* 时钟与余额轮询共用 setInterval：时钟是 1s / 10s，余额是 60s */
 	const clocks = intervals.filter((entry) => entry.ms <= 10000);
 	const ring = findRing(tree);
-	return { clocks, timeouts: timeouts.slice(), ringClass: ring === null ? null : ring.props.className, tree: tree, cleanup: () => cleanups.forEach((fn) => fn()), all: intervals.slice() };
+	return { clocks, timeouts: timeouts.slice(), ringClass: ring === null ? null : ring.props.className, tree: tree, cleanup: () => cleanups.forEach((fn) => fn()), all: intervals.slice(), fetchedUrls: fetchedUrls.slice() };
 }
 
 /** 渲染树里第一个上下文占用圆环的外层 span（.dsb-ring-wrap）的 props：没有占用数据时应当整个缺席。
@@ -243,5 +249,35 @@ assert.strictEqual(five.debug.timeRange.since, five.range.since, 'debug follows 
 const age = Date.now() - Number(three.debug.timeRange.since);
 assert.ok(age >= 2500 && age <= 20000, 'baseline age is close to what was passed in, got ' + String(age));
 console.log('诊断快照：', JSON.stringify(five.debug));
+
+/* 8. M4 回归：运行中 + 普通（非 magpie）字符串模型名，StatusBar 必须不崩。
+ *
+ * 背景：3.0.9 曾把 lib/client.js:9813 的正则写错成 `/^(?:remote-magpie|magpie)\\//i`
+ * （两个反斜杠）。JS 会把它解析成「正则 /^(?:remote-magpie|magpie)\\/」紧跟「/ i.test(...)」，
+ * 也就是「正则 ÷ i.test(...)」——而 i 是未声明变量，运行期抛
+ * `ReferenceError: i is not defined`，整条底栏被 React 卸载（「发消息后底栏消失」）。
+ * 当时全套测试没有一条在 StatusBar 上给「running=true + 非 magpie 字符串 model」，
+ * 所以没拦住。这里补上这条回归护栏。
+ *
+ * 覆盖证明：
+ *  · magpieRouteActive 的表达式是 `devActive!==true && running===true && (保留 provider || (typeof model==='string' && 正则.test(model)))`。
+ *  · 本例 provider=official-api（非保留）、model='gpt-6.2'（非 magpie 前缀），且 running=true，
+ *    因此必然进入 `typeof model==='string' && /…/.test(model)` 这一项 —— 正是 9813 那一行。
+ *  · 旧的双反斜杠写法在这一行求值时就会抛异常，故 doesNotThrow 直接钉住该 bug。
+ *  · 再断言没有发起 /magpie-tier 请求（等价于 magpieRouteActive 走了 false 分支）。 */
+{
+	const model = { provider: 'official-api', model: 'gpt-6.2' };
+	let rendered = null;
+	assert.doesNotThrow(() => {
+		rendered = renderBar({ running: true, model, timeRange: { turns: 0, since: Date.now(), steps: 0, stepSince: null } });
+	}, 'running=true + 普通模型名（非 magpie）不得抛异常');
+	assert.ok(rendered !== null && rendered.tree !== null && rendered.tree !== undefined, '普通模型名下 StatusBar 渲染结果非空');
+	/* 模型投影确实喂到了 9813 的输入上（debug.sessionModel 回显该对象） */
+	assert.deepStrictEqual(fakeWindow.__dsbDebug.sessionModel, model, '模型投影已进入渲染分支输入');
+	/* magpieRouteActive === false 的等价行为：没有触发 magpie 档位轮询请求 */
+	assert.strictEqual(rendered.fetchedUrls.some((url) => url.indexOf('/magpie-tier') !== -1), false,
+		'普通模型名不应触发 magpie 档位轮询（magpieRouteActive 为 false）');
+	console.log('M4 回归：running + 普通模型名 gpt-6.2 渲染不崩，且未触发 magpie 档位轮询');
+}
 
 console.log('CLOCK CHECKS PASSED');

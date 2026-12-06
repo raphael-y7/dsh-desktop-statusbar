@@ -67,28 +67,7 @@ function tierPrice(input, output = 0) {
   return { tiered: false, currency: 'CNY', feeConfigured: true, feeMultiplier: 1, peak: { ...tier }, offPeak: { ...tier } };
 }
 
-/* 把价格库压成台账 `priceFingerprint` 的 fp4 格式，用于模拟"重启后客户端还没上报价格库"。 */
-function bookFingerprint(book) {
-  const names = Object.keys(book).sort();
-  const rows = [];
-  const tierOf = (t) => (t === null || t === undefined
-    ? null : [t.input, t.cacheRead, t.cacheWrite, t.output]);
-  for (const name of names) {
-    const one = book[name];
-    const peak = tierOf(one.peak);
-    const offPeak = tierOf(one.offPeak);
-    if (peak === null && offPeak === null) continue;
-    rows.push([
-      name, peak !== null ? peak : offPeak, offPeak !== null ? offPeak : peak,
-      one.tiered === false ? 0 : 1, one.currency === 'USD' ? 'USD' : 'CNY',
-      typeof one.feeMultiplier === 'number' ? one.feeMultiplier : null,
-      one.feeConfigured === true ? 1 : 0,
-    ]);
-  }
-  return 'fp4:' + JSON.stringify(rows);
-}
-
-/* USD 价格条目：USD 历史重算用例用。fee === undefined 表示"没配置倍率"（应转欠账）。 */
+/* USD 价格条目：USD 历史用例用。fee === undefined 表示"没配置倍率"（应转欠账）。 */
 function usdTierPrice(input, output = 0, fee) {
   const tier = { input, cacheRead: 0, cacheWrite: 0, output };
   const entry = { tiered: false, currency: 'USD', peak: { ...tier }, offPeak: { ...tier } };
@@ -372,18 +351,19 @@ async function main() {
   await recordDebt(7, PROVIDER_A, 'alternate-debt-model');
 
   disk = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8'));
-  const debts = disk.days[DAY].unpricedByProvider;
-  assert.equal(debts.length, 3, 'provider/model produce three distinct debt snapshots（relay 缺倍率统一记 1）');
-  assert.ok(debts.every((debt) => debt.peak === null && debt.offPeak.input > 0),
-    'each debt snapshot preserves peak/offPeak token partitions');
-  for (const [provider, model, multiplier, tokens] of [
-    [PROVIDER_A, 'debt-model', 1, M * 2],
-    [PROVIDER_B, 'debt-model', 1, M],
-    [PROVIDER_A, 'alternate-debt-model', 1, M],
+  assert.equal(disk.days[DAY].unpricedByProvider, undefined, '欠账不再有第二份 day 桶');
+  const debts = disk.entries.filter((entry) => entry.st === 'unpriced');
+  assert.equal(debts.length, 4, '每次调用一条 unpriced entry（A 两次、B 一次、alternate 一次）');
+  assert.ok(debts.every((debt) => debt.k === 'offPeak' && debt.tok.i > 0),
+    'each unpriced entry preserves peak/offPeak token partitions');
+  for (const [provider, model, tokens] of [
+    [PROVIDER_A, 'debt-model', M * 2],
+    [PROVIDER_B, 'debt-model', M],
+    [PROVIDER_A, 'alternate-debt-model', M],
   ]) {
-    assert.ok(debts.some((debt) => debt.provider === provider
-      && debt.model === model && debt.feeMultiplier === multiplier && debt.offPeak.input === tokens),
-    'debt key/snapshot includes ' + provider + ' / ' + model + ' / multiplier ' + multiplier + ' / tokens ' + tokens);
+    const sum = debts.filter((debt) => debt.p === provider && debt.m === model)
+      .reduce((total, debt) => total + debt.tok.i, 0);
+    assert.equal(sum, tokens, 'unpriced entries aggregate ' + provider + ' / ' + model + ' / tokens ' + tokens);
   }
 
   /* Insert a pre-Stage2B model-only legacy debt entry, which must settle at multiplier 1. */
@@ -407,7 +387,7 @@ async function main() {
   };
   posted = await postPrices(priceBook);
   assert.equal(posted.status, 200, 'prices route accepted debt model prices');
-  assert.equal(posted.body.settled.entries, 4, 'three provider-scoped and one legacy debt entries settle');
+  assert.equal(posted.body.settled.entries, 5, 'four provider-scoped unpriced entries and one legacy debt entry settle');
   assert.equal(posted.body.settled.amount, 5, 'snapshots 2 + 1 + 1 and legacy multiplier 1 = 5');
   report = await daily();
   day = report.body.days.find((entry) => entry.date === DAY);
@@ -623,8 +603,8 @@ assert.equal(fetched.length, magpieMark + 2, 'Magpie 走 quotas + models 两个�
   assert.equal(mismatchAfter, mismatchBefore,
     'deepseek-v4 must not borrow deepseek-v4-pro price (compact strings differ)');
   const mismatchLedger = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8'));
-  assert.equal((mismatchLedger.days[DAY].unpricedByProvider || []).some((one) => one.model === 'deepseek-v4'),
-    true, 'deepseek-v4 is recorded as unpriced debt instead of borrowing a similar key');
+  assert.equal(mismatchLedger.entries.some((one) => one.st === 'unpriced' && one.m === 'deepseek-v4'),
+    true, 'deepseek-v4 is recorded as unpriced entry instead of borrowing a similar key');
   console.log('Tolerant matching: prefixed/dashed names hit the same price; deepseek-v4 stays unpriced.');
 
 
@@ -657,9 +637,10 @@ assert.equal(fetched.length, magpieMark + 2, 'Magpie 走 quotas + models 两个�
   const missingAfter = await dayCostNow();
   assert.equal(missingAfter, missingBefore, 'relay 缺 feeConfigured 不产生官方价费用');
   const missingLedger = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8'));
-  const missingDebt = (missingLedger.days[DAY].unpricedByProvider || []).filter((one) => one.provider === 'plain-provider' && one.model === 'aff-relay-missing');
-  assert.equal(missingDebt.length, 1, 'relay 缺倍率记录 provider 欠账');
-  assert.equal(missingDebt[0].feeMultiplier, 1, '缺倍率欠账的 feeMultiplier 记为 1');
+  const missingDebt = missingLedger.entries.filter((one) => one.st === 'unpriced'
+    && one.p === 'plain-provider' && one.m === 'aff-relay-missing');
+  assert.equal(missingDebt.length, 1, 'relay 缺倍率记录 provider 欠账 entry');
+  assert.equal(missingDebt[0].fm === undefined ? 1 : missingDebt[0].fm, 1, '缺倍率按 1 处理（不按官方价）');
   const missingFixed = Object.assign({}, missingBook, {
     'aff-relay-missing': Object.assign(tierPrice(1, 0), { feeMultiplier: 3, feeConfigured: true }),
   });
@@ -672,7 +653,11 @@ assert.equal(fetched.length, magpieMark + 2, 'Magpie 走 quotas + models 两个�
 
   console.log('Provider affiliation: official 忽略条目倍率；relay 按条目倍率；WorkBuddy/Qoder 按官方价；缺倍率记欠账。');
 
-  /* ---- task-11：一次性历史重算（relay 历史按倍率修正，官方/points/缺日志保留） ---- */
+  /* ---- v4 审计前置条件：没有 platformFees 快照时，历史重建必须推迟、不得打完成标记 ----
+     3.0.9 的致命点之一：启动预扫 refreshWeekUsage(false) 早于客户端 /api/prices，
+     clientPlatformFees=null 时按旧口径计价 = 空转，却仍然把 providerPricingAuditVersion
+     置成"已审计"，新算法从此永远不跑。这里钉住新语义：即使日志就在盘上，没有快照也
+     一个数字都不改、版本不动、也不留 .bak-provider-pricing。 */
   const auditAtConfigured = OFF_PEAK_AT - 3 * 24 * 3600 * 1000;
   const auditAtMissing = OFF_PEAK_AT - 4 * 24 * 3600 * 1000;
   const auditAtOfficial = OFF_PEAK_AT - 5 * 24 * 3600 * 1000;
@@ -696,7 +681,7 @@ assert.equal(fetched.length, magpieMark + 2, 'Magpie 走 quotas + models 两个�
   writeSession('audit-official-session', null, [assistantMessage(1, auditAtOfficial, 'official-api', 'audit-official-model', M)]);
   writeSession('audit-points-session', null, [assistantMessage(1, auditAtPoints, 'workbuddy-points', 'audit-points-model', M)]);
   const auditLedger = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8'));
-  auditLedger.providerPricingAuditVersion = '';
+  auditLedger.providerPricingAuditVersion = 2;
   const seedAuditDay = (cost) => ({ input: M, cacheRead: 0, cacheWrite: 0, output: 0, calls: 1, cost: cost, costByCurrency: { CNY: cost } });
   auditLedger.days[auditDayConfigured] = seedAuditDay(1);
   auditLedger.days[auditDayMissing] = seedAuditDay(1);
@@ -710,79 +695,38 @@ assert.equal(fetched.length, magpieMark + 2, 'Magpie 走 quotas + models 两个�
   fs.writeFileSync(LEDGER_FILE, JSON.stringify(auditLedger));
   const auditBackupPath = LEDGER_FILE + '.bak-provider-pricing';
   try { fs.rmSync(auditBackupPath, { force: true }); } catch (error) { /* none */ }
-  const auditBeforeRaw = fs.readFileSync(LEDGER_FILE, 'utf8');
   report = await daily();
   const auditCost = (dayKey) => { const diskNow = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8')); return diskNow.days[dayKey] === undefined ? undefined : diskNow.days[dayKey].cost; };
-  assert.equal(auditCost(auditDayConfigured), 2, 'relay 已配倍率：历史官方价 1 → 官方价 × 2 = 2');
-  assert.equal(auditCost(auditDayMissing), 0, 'relay 缺倍率：移除原官方价成本');
-  assert.equal(auditCost(auditDayOfficial), 1, 'official 历史成本保持原样');
-  assert.equal(auditCost(auditDayPoints), 1, 'points 历史成本保持原样');
-  assert.equal(auditCost(auditDayNoLog), 7, '缺日志日期保留原值');
+  assert.equal(auditCost(auditDayConfigured), 1, '没有 platformFees 快照：已配置 relay 历史保持原值 1（不空转重算）');
+  assert.equal(auditCost(auditDayMissing), 1, '没有 platformFees 快照：缺倍率历史保持原值 1');
+  assert.equal(auditCost(auditDayOfficial), 1, '没有 platformFees 快照：official 历史保持原值');
+  assert.equal(auditCost(auditDayPoints), 1, '没有 platformFees 快照：points 历史保持原值');
+  assert.equal(auditCost(auditDayNoLog), 7, '没有 platformFees 快照：缺日志日期保持原值');
   const auditDisk = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8'));
-  const auditDebt = (auditDisk.days[auditDayMissing].unpricedByProvider || []).filter((one) => one.provider === 'plain-provider' && one.model === 'audit-missing-model');
-  assert.equal(auditDebt.length, 1, 'relay 缺倍率历史写入 unpricedByProvider 欠账');
-  assert.equal(auditDebt[0].feeMultiplier, 1, '历史欠账 feeMultiplier 记 1');
-  assert.equal(auditDisk.providerPricingAuditVersion, 3, '历史重算一次性标记置 3');
-  const auditBackup = fs.readFileSync(auditBackupPath, 'utf8');
-  assert.equal(auditBackup, auditBeforeRaw, '重算前备份 usage-ledger.json.bak-provider-pricing 且只备份一次');
-  assert.deepStrictEqual(auditDisk.seen['audit-configured-session'], [1], '历史重算保留 seen');
-  const auditBeforeSecond = auditCost(auditDayConfigured);
-  report = await daily();
-  assert.equal(auditCost(auditDayConfigured), auditBeforeSecond, '重复执行幂等：日期费用不再变化');
-  const auditDiskSecond = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8'));
-  assert.equal(auditDiskSecond.providerPricingAuditVersion, 3, '重复执行不重复迁移');
+  assert.equal(auditDisk.providerPricingAuditVersion, undefined, '没有 platformFees 快照：废弃的审计版本字段不再写入');
+  assert.equal(fs.existsSync(auditBackupPath), false, '没有 platformFees 快照：不创建 .bak-provider-pricing');
+  assert.deepStrictEqual(auditDisk.seen['audit-configured-session'], [1], '审计推迟不影响 seen');
+  console.log('History audit precondition: 无 platformFees 快照 → 不重算、版本保持 2、无备份。');
 
-  console.log('History audit: relay 已配倍率重算 / 缺倍率转欠账 / official+points 不动 / 缺日志保留 / 幂等。');
-
-  /* ---- task-13：USD 历史重算（relay USD 有倍率→改、无倍率→转欠账、official/points 不动、v1→v2 不重复扣 CNY） ---- */
+  /* ---- v4 审计前置条件（续）：USD / 更老版本台账在没有 platformFees 时同样不许重算 ----
+     3.0.9 的旧审计会按“官方价基线”增量改账，USD 历史也因此被改错。v4 的规则统一：
+     没有快照 = 不知道 provider 真实倍率 = 不碰任何历史数字，版本保持原值等下次。 */
   const auditUsdAtFee = OFF_PEAK_AT - 8 * 24 * 3600 * 1000;
   const auditUsdAtDebt = OFF_PEAK_AT - 9 * 24 * 3600 * 1000;
-  const auditUsdAtOfficial = OFF_PEAK_AT - 10 * 24 * 3600 * 1000;
-  const auditUsdAtPoints = OFF_PEAK_AT - 11 * 24 * 3600 * 1000;
   const auditUsdAtV1 = OFF_PEAK_AT - 12 * 24 * 3600 * 1000;
-  const auditUsdAtPrefix = OFF_PEAK_AT - 13 * 24 * 3600 * 1000;
-  const auditUsdAtOrbi = OFF_PEAK_AT - 14 * 24 * 3600 * 1000;
   const auditUsdDayFee = dateOf(auditUsdAtFee);
   const auditUsdDayDebt = dateOf(auditUsdAtDebt);
-  const auditUsdDayOfficial = dateOf(auditUsdAtOfficial);
-  const auditUsdDayPoints = dateOf(auditUsdAtPoints);
   const auditUsdDayV1 = dateOf(auditUsdAtV1);
-  const auditUsdDayPrefix = dateOf(auditUsdAtPrefix);
-  const auditUsdDayOrbi = dateOf(auditUsdAtOrbi);
   priceBook = Object.assign({}, priceBook, {
     'audit-usd-relay-fee': usdTierPrice(1, 0, 2),
     'audit-usd-relay-debt': usdTierPrice(1),
-    'audit-usd-official': usdTierPrice(1, 0, 2),
-    'audit-usd-points': usdTierPrice(1, 0, 2),
     'audit-usd-v1-model': usdTierPrice(1),
-    'audit-usd-prefix-model': usdTierPrice(1, 0, 2),
-    'audit-usd-orbi-model': usdTierPrice(1),
-    /* 和内置表同名的 CNY 模型，用来验证 v1→v2 迁移不会把 v1 已扣过的 CNY 再扣一次。 */
-    'deepseek-flash': tierPrice(1, 0),
   });
   affPosted = await postPrices(priceBook);
-  assert.equal(affPosted.status, 200, 'USD audit price book accepted');
-  /* 模拟真实故障现场：台账指纹里记着完整价目表（含 USD 模型），但 host 重启后
-     `clientPrices` 为空、当前价库只剩内置 CNY 表。把客户端当前价库换成一个不含
-     USD 审计模型的版本，历史重算必须靠指纹还原单价，不能靠当前价库。 */
-  const auditUsdHistoryBook = priceBook;
-  const auditUsdActiveBook = Object.assign({}, priceBook);
-  for (const name of ['audit-usd-relay-fee', 'audit-usd-relay-debt', 'audit-usd-official',
-    'audit-usd-points', 'audit-usd-v1-model', 'audit-usd-prefix-model', 'audit-usd-orbi-model']) {
-    delete auditUsdActiveBook[name];
-  }
-  affPosted = await postPrices(auditUsdActiveBook);
-  assert.equal(affPosted.status, 200, 'restart-like price book accepted');
+  assert.equal(affPosted.status, 200, 'USD audit precondition price book accepted');
   writeSession('audit-usd-fee-session', null, [assistantMessage(1, auditUsdAtFee, 'plain-provider', 'audit-usd-relay-fee', M)]);
   writeSession('audit-usd-debt-session', null, [assistantMessage(1, auditUsdAtDebt, 'plain-provider', 'audit-usd-relay-debt', M)]);
-  writeSession('audit-usd-official-session', null, [assistantMessage(1, auditUsdAtOfficial, 'official-api', 'audit-usd-official', M)]);
-  writeSession('audit-usd-points-session', null, [assistantMessage(1, auditUsdAtPoints, 'workbuddy-points', 'audit-usd-points', M)]);
-  writeSession('audit-usd-v1-cny-session', null, [assistantMessage(1, auditUsdAtV1, 'plain-provider', 'deepseek-flash', M)]);
-  writeSession('audit-usd-v1-usd-session', null, [assistantMessage(1, auditUsdAtV1, 'plain-provider', 'audit-usd-v1-model', M)]);
-  /* 老日志 provider 为空：只能靠模型命名空间前缀判 relay。 */
-  writeSession('audit-usd-prefix-session', null, [assistantMessage(1, auditUsdAtPrefix, undefined, 'remote-magpie/group/audit-usd-prefix-model', M)]);
-  /* provider 配置缺失：只能靠 provider 短名兜底判 relay。 */
-  writeSession('audit-usd-orbi-session', null, [assistantMessage(1, auditUsdAtOrbi, 'orbi', 'audit-usd-orbi-model', M)]);
+  writeSession('audit-usd-v1-session', null, [assistantMessage(1, auditUsdAtV1, 'plain-provider', 'audit-usd-v1-model', M)]);
   const usdSeed = (usd, cny = 0) => ({
     input: M, cacheRead: 0, cacheWrite: 0, output: 0, calls: 1,
     cost: usd + cny, costByCurrency: { CNY: cny, USD: usd },
@@ -790,68 +734,28 @@ assert.equal(fetched.length, magpieMark + 2, 'Magpie 走 quotas + models 两个�
   const seedUsdAuditLedger = (version) => {
     const next = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8'));
     next.providerPricingAuditVersion = version;
-    next.priceFingerprint = bookFingerprint(auditUsdHistoryBook);
     next.days[auditUsdDayFee] = usdSeed(1);
     next.days[auditUsdDayDebt] = usdSeed(1);
-    next.days[auditUsdDayOfficial] = usdSeed(1);
-    next.days[auditUsdDayPoints] = usdSeed(1);
     next.days[auditUsdDayV1] = usdSeed(1, 5);
-    next.days[auditUsdDayPrefix] = usdSeed(1);
-    next.days[auditUsdDayOrbi] = usdSeed(1);
     next.seen['audit-usd-fee-session'] = [1];
     next.seen['audit-usd-debt-session'] = [1];
-    next.seen['audit-usd-official-session'] = [1];
-    next.seen['audit-usd-points-session'] = [1];
-    next.seen['audit-usd-v1-cny-session'] = [1];
-    next.seen['audit-usd-v1-usd-session'] = [1];
-    next.seen['audit-usd-prefix-session'] = [1];
-    next.seen['audit-usd-orbi-session'] = [1];
+    next.seen['audit-usd-v1-session'] = [1];
     fs.writeFileSync(LEDGER_FILE, JSON.stringify(next));
   };
   const usdDayOnDisk = (key) => JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8')).days[key];
-  const assertUsdAuditDays = (tag) => {
-    assert.equal(usdDayOnDisk(auditUsdDayFee).cost, 2, tag + ': relay USD 有倍率 → 1 × 2 = 2');
-    assert.equal(usdDayOnDisk(auditUsdDayFee).costByCurrency.USD, 2, tag + ': relay USD 费用写进 USD 桶');
-    assert.equal(usdDayOnDisk(auditUsdDayDebt).cost, 0, tag + ': relay USD 缺倍率 → 官方价移除');
-    assert.equal(usdDayOnDisk(auditUsdDayDebt).costByCurrency.USD, 0, tag + ': relay USD 缺倍率 → USD 桶清零');
-    assert.ok((usdDayOnDisk(auditUsdDayDebt).unpricedByProvider || []).some((one) =>
-      one.provider === 'plain-provider' && one.model === 'audit-usd-relay-debt'),
-    tag + ': relay USD 缺倍率写入 provider 欠账');
-    assert.equal(usdDayOnDisk(auditUsdDayOfficial).cost, 1, tag + ': official USD 历史保持');
-    assert.equal(usdDayOnDisk(auditUsdDayOfficial).costByCurrency.USD, 1, tag + ': official USD 桶保持');
-    assert.equal(usdDayOnDisk(auditUsdDayPoints).cost, 1, tag + ': WorkBuddy points USD 历史保持');
-    assert.equal(usdDayOnDisk(auditUsdDayPoints).costByCurrency.USD, 1, tag + ': points USD 桶保持');
-    assert.equal(usdDayOnDisk(auditUsdDayPrefix).cost, 2, tag + ': provider 为空的 remote-magpie 模型按前缀判 relay 并重算');
-    assert.equal(usdDayOnDisk(auditUsdDayPrefix).costByCurrency.USD, 2, tag + ': 前缀兜底的 USD 桶正确');
-    assert.equal(usdDayOnDisk(auditUsdDayOrbi).cost, 0, tag + ': 配置缺失的 orbi provider 按短名兜底判 relay');
-    assert.ok((usdDayOnDisk(auditUsdDayOrbi).unpricedByProvider || []).some((one) =>
-      one.provider === 'orbi' && one.model === 'audit-usd-orbi-model'),
-    tag + ': orbi 缺倍率 USD 欠账已记录');
-  };
-
-  /* v1→v2 迁移：v1 已修正过的 CNY 不再扣，USD 缺口补上。 */
   seedUsdAuditLedger(1);
   report = await daily();
-  assertUsdAuditDays('v1→v2');
-  assert.equal(usdDayOnDisk(auditUsdDayV1).cost, 5, 'v1→v2: 已修正的 CNY 历史不重复扣');
-  assert.equal(usdDayOnDisk(auditUsdDayV1).costByCurrency.CNY, 5, 'v1→v2: CNY 桶保持 5');
-  assert.equal(usdDayOnDisk(auditUsdDayV1).costByCurrency.USD, 0, 'v1→v2: 漏掉的 USD 桶被修正为 0');
-  assert.ok((usdDayOnDisk(auditUsdDayV1).unpricedByProvider || []).some((one) =>
-    one.provider === 'plain-provider' && one.model === 'audit-usd-v1-model'),
-  'v1→v2: 补记 USD 欠账');
-  assert.ok((usdDayOnDisk(auditUsdDayV1).unpricedByProvider || []).every((one) => one.model !== 'deepseek-flash'),
-    'v1→v2: 不重复记 deepseek-flash 欠账');
-
-  /* 全新台账（无版本标记）：USD 用例同样成立。 */
+  assert.equal(usdDayOnDisk(auditUsdDayFee).cost, 1, '无 platformFees：USD relay 有倍率历史保持 1（不按旧口径重算）');
+  assert.equal(usdDayOnDisk(auditUsdDayDebt).cost, 1, '无 platformFees：USD relay 缺倍率历史保持 1');
+  assert.equal(usdDayOnDisk(auditUsdDayV1).cost, 6, '无 platformFees：旧版 USD+CNY 历史保持 6');
+  assert.equal(JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8')).providerPricingAuditVersion, undefined,
+    '无 platformFees：废弃的审计版本字段不再写入');
   seedUsdAuditLedger('');
   report = await daily();
-  assertUsdAuditDays('fresh');
-  assert.equal(JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8')).providerPricingAuditVersion, 3,
-    'USD 历史重算完成后标记 v3');
-  const usdAfterSecond = JSON.stringify(usdDayOnDisk(auditUsdDayFee));
-  report = await daily();
-  assert.equal(JSON.stringify(usdDayOnDisk(auditUsdDayFee)), usdAfterSecond, '重复执行幂等：USD 日费用不再变化');
-  console.log('USD history audit: relay 有倍率重算 / 缺倍率转欠账 / official+points 保持 / 前缀与 provider 兜底 / 幂等。');
+  assert.equal(usdDayOnDisk(auditUsdDayFee).cost, 1, '无 platformFees：无版本标记的台账也不重算');
+  assert.equal(JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8')).providerPricingAuditVersion, '',
+    '无 platformFees：未触发写盘时旧字段原样保留，但不再驱动任何计算');
+  console.log('USD history precondition: 无 platformFees → USD/老版本历史全部保持原值、版本不动。');
 
   /* ---- Magpie 子代理费用：只走子代理聚合路径，按实际模型价计，缺倍率默认 1 ---- */
   priceBook = Object.assign({}, priceBook, {
@@ -925,8 +829,8 @@ assert.equal(fetched.length, magpieMark + 2, 'Magpie 走 quotas + models 两个�
   writeSession('main-magpie-nocfg', null, [assistantMessage(1, OFF_PEAK_AT, 'magpie', 'magpie-main-model', M)]);
   let after = await magpieDayCost();
   assert.equal(after - before, 2, '主会话 Magpie 无配置：按模型价 2 计（修复前为 0）');
-  { const diskDay = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8')).days[DAY] || {};
-    assert.ok((diskDay.unpricedByProvider || []).every((one) => one.model !== 'magpie-main-model'),
+  { const diskEntries = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8')).entries || [];
+    assert.ok(diskEntries.every((one) => !(one.st === 'unpriced' && one.m === 'magpie-main-model')),
       '主会话 Magpie 无配置不再挂欠账'); }
 
   /* b) remote-magpie/ 是局域网 Magpie 的模型命名空间：即使 provider 为空，模型前缀本身
@@ -937,8 +841,8 @@ assert.equal(fetched.length, magpieMark + 2, 'Magpie 走 quotas + models 两个�
   after = await magpieDayCost();
   assert.equal(after - before, 2, 'provider 为空 + remote-magpie/ 前缀：按 Magpie 模型价 2 计（非零）');
   /* 欠账读台账文件（/api/daily-usage 的响应体不暴露这类欠账，与其它审计用例一致从盘上读）。 */
-  const prefixDiskDay = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8')).days[DAY] || {};
-  assert.ok((prefixDiskDay.unpricedByProvider || []).every((one) => one.model !== 'remote-magpie/group/magpie-main-model'),
+  const prefixDiskEntries = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8')).entries || [];
+  assert.ok(prefixDiskEntries.every((one) => !(one.st === 'unpriced' && one.m === 'remote-magpie/group/magpie-main-model')),
     'provider 为空 + remote-magpie/ 前缀不再挂欠账');
 
   /* c) 配置 Magpie 通道倍率 2 ⇒ 2 × 2 = 4（配置必须生效） */
@@ -963,8 +867,8 @@ assert.equal(fetched.length, magpieMark + 2, 'Magpie 走 quotas + models 两个�
   writeSession('main-plain-relay', null, [assistantMessage(1, OFF_PEAK_AT, 'plain-provider', 'plain-unpriced-model', M)]);
   after = await magpieDayCost();
   assert.equal(after - before, 0, '普通 relay 主会话缺倍率仍为 0（不按官方价误计）');
-  { const diskDay = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8')).days[DAY] || {};
-    assert.ok((diskDay.unpricedByProvider || []).some((one) => one.provider === 'plain-provider' && one.model === 'plain-unpriced-model'),
+  { const diskEntries = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8')).entries || [];
+    assert.ok(diskEntries.some((one) => one.st === 'unpriced' && one.p === 'plain-provider' && one.m === 'plain-unpriced-model'),
       '普通 relay 主会话缺倍率仍记欠账（行为不变）'); }
 
   /* ---- provider+model 平台倍率隔离（新口径：收到 platformFees 快照后不再读公共 entry.feeMultiplier） ---- */
@@ -1021,12 +925,92 @@ assert.equal(fetched.length, magpieMark + 2, 'Magpie 走 quotas + models 两个�
   assert.equal(mod.magpieTierMultiplierForTest('magpie', 'gpt-6.1-sol'), 1, '缺 provider 前缀的 gpt-6.1-sol 不套档位');
   assert.equal(mod.magpieTierMultiplierForTest('magpie', 'unknown-model'), 1, '未知 tier 按 1');
   assert.equal(mod.magpieTierMultiplierForTest('magpie', 'foo', 'service tier: 3x'), 3, 'metadata 明确 Nx 优先');
+  /* M6：tier 明确为 priority 时才按客户端同一张表给倍率；其它未知 tier 仍按 1。 */
+  assert.equal(mod.magpieTierMultiplierForTest('magpie', 'work/codex/gpt-6.2-sol', null, 'priority'), 2,
+    'Host priority + work/codex/gpt-6.2-sol → 2（与客户端 magpieServiceMultiplier 一致）');
+  assert.equal(mod.magpieTierMultiplierForTest('magpie', 'work/codex/gpt-6-luna', null, 'priority'), 1.5,
+    'Host priority + work/codex/gpt-6-luna → 1.5');
+  assert.equal(mod.magpieTierMultiplierForTest('magpie', 'orbis/gpt-6.1-sol', null, 'priority'), 1.5,
+    'Host priority + orbis/gpt-6.1-sol → 1.5');
+  assert.equal(mod.magpieTierMultiplierForTest('magpie', 'work/codex/gpt-6.2-sol', null, 'unknown'), 1,
+    '未知 tier 名仍按 1（不按模型名猜）');
   near(await isoDelta('magpie', 'orbis/gpt-6.1-sol', 'iso-tier-61'), 1, '无 tier 时 Magpie 主会话按基础价 1（不按模型名乘 1.5）');
   near(await isoDelta('magpie', 'work/codex/gpt-6.2-sol', 'iso-tier-62'), 1, '关闭快速（无 tier）时 work/codex/gpt-6.2-sol 按 1，不乘 2');
   near(await isoDelta('magpie', 'work/codex/gpt-6-luna', 'iso-tier-luna'), 1, '无 tier 时 work/codex/gpt-6-luna 按 1');
 
+  /* M6 端到端：当前 priority 档位由真实的 /api/magpie-tier 路由写入 Host，再让台账按同一档位记账。
+     期望值就是客户端 magpieServiceMultiplier 对同 provider/model 的返回值（×2 / ×1.5）。 */
+  const reportMagpieTier = async (sessionId, tier, description) => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      if (String(url).indexOf('/v1/magpie/route') !== -1) {
+        return new Response(JSON.stringify({ route: { tier: tier, tierDescription: description } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return realFetch(url);
+    };
+    try {
+      return await hit(handler, API + '/magpie-tier?session=' + encodeURIComponent(sessionId));
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  };
+  let tierReply = await reportMagpieTier('iso-tier-62-priority', 'priority', null);
+  assert.equal(tierReply.status, 200, 'magpie-tier 路由返回 HTTP 200');
+  assert.equal(tierReply.body.tier, 'priority', 'magpie-tier 路由把当前 tier 回给客户端');
+  const tier62 = await isoDelta('magpie', 'work/codex/gpt-6.2-sol', 'iso-tier-62-priority');
+  near(tier62, 2,
+    'Host 台账 priority ×2 与客户端 magpieServiceMultiplier 同额（work/codex/gpt-6.2-sol）');
+  tierReply = await reportMagpieTier('iso-tier-luna-priority', 'priority', '');
+  assert.equal(tierReply.body.tier, 'priority', 'magpie-tier 路由第二次返回 priority');
+  const tierLuna = await isoDelta('magpie', 'work/codex/gpt-6-luna', 'iso-tier-luna-priority');
+  near(tierLuna, 1.5,
+    'Host 台账 priority ×1.5 与客户端同额（work/codex/gpt-6-luna）');
+  tierReply = await reportMagpieTier('iso-tier-61-priority', 'priority', 'priority 1.5x');
+  assert.equal(tierReply.body.tier, 'priority', 'magpie-tier 路由第三次返回 priority');
+  const tier61 = await isoDelta('magpie', 'orbis/gpt-6.1-sol', 'iso-tier-61-priority');
+  near(tier61, 1.5,
+    'Host 台账 priority ×1.5 与客户端同额（orbis/gpt-6.1-sol）');
+
+  console.log('M6 Magpie priority: Host 台账实测 ' + tier62 + ' / ' + tierLuna + ' / ' + tier61
+    + ' = 客户端 magpieServiceMultiplier 的 ×2 / ×1.5 / ×1.5；无 tier 仍 ×1。');
   console.log('Magpie 主会话: 无配置按模型价非零 / remote-magpie 前缀同上 / 通道与条目倍率照乘 / 普通 relay 缺倍率仍 0 且记欠账。');
   console.log('Magpie subagent: 默认模型价非零 / 无配置默认 1 倍 / 显式通道与条目倍率准确 / 普通 relay 缺倍率仍 0。');
+  /* ---- 历史重建正确性：干净 3.0.8 台账里按旧条目倍率记错的 4，**只有用户显式**
+     POST rebuild-from-logs 才允许按真实 provider+model 倍率重算成 Orbi0.3 + Selen2 = 2.3。
+     默认 daily / 加载一律保持 4（旧账冻结）。 ---- */
+  {
+    const v2At = OFF_PEAK_AT - 20 * 24 * 3600 * 1000;
+    const v2d = new Date(v2At);
+    const v2Day = v2d.getFullYear() + '-' + String(v2d.getMonth() + 1).padStart(2, '0') + '-' + String(v2d.getDate()).padStart(2, '0');
+    writeSession('v2-audit-session', null, [
+      assistantMessage(1, v2At, 'orbi', 'iso-shared', M),
+      assistantMessage(2, v2At, 'selen', 'iso-shared', M),
+    ]);
+    disk = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8'));
+    disk.providerPricingAuditVersion = 2;
+    disk.days[v2Day] = { input: 2 * M, cacheRead: 0, cacheWrite: 0, output: 0, calls: 2, cost: 4, costByCurrency: { CNY: 4 } };
+    disk.seen['v2-audit-session'] = [1, 2];
+    fs.writeFileSync(LEDGER_FILE, JSON.stringify(disk));
+    /* 默认 daily：绝不自动重建，旧值 4 必须原样保留。 */
+    report = await daily();
+    const v2Untouched = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8'));
+    near(v2Untouched.days[v2Day].cost, 4, '默认 daily 不自动重算：v2 历史保持原值 4');
+    assert.equal(v2Untouched.providerPricingAuditVersion, undefined, '默认 daily 不再写废弃的审计版本字段');
+    /* 显式手动 rebuild-from-logs：只改指定这一天，按真实倍率重算成 2.3。 */
+    const v2Rebuild = await hit(handler, API + '/recompute-history', {
+      method: 'POST',
+      body: JSON.stringify({ mode: 'rebuild-from-logs', from: v2Day, to: v2Day }),
+    });
+    assert.equal(v2Rebuild.status, 200, 'v2 手动 rebuild-from-logs 200');
+    assert.equal(v2Rebuild.body.rebuiltDays, 1, 'v2 手动重建恰好 1 天');
+    const v2After = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8'));
+    near(v2After.days[v2Day].cost, 2.3, 'v2 手动重建为真实倍率 Orbi0.3+Selen2=2.3（实际 ' + v2After.days[v2Day].cost + '）');
+    assert.equal(v2After.providerPricingAuditVersion, undefined, '手动重建也不写废弃的审计版本字段');
+  }
+  console.log('History v2 串线：默认保持 4；手动 rebuild-from-logs 后 4 → 2.3（Orbi0.3 + Selen2）');
   console.log('PROVIDER FEE CHECKS PASSED');
   console.log('Projection: message/attempt/summary providers, missing-provider defaults, provider-only calls (no event multiplier), replay version.');
   console.log('Overflow: 4004 calls retain 4000 and keep provider/model/peak buckets separate.');

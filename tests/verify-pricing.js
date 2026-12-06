@@ -195,6 +195,15 @@ assert.strictEqual(api.providerFeeMultiplier('magpie', 'work/codex/gpt-6.2-sol',
 assert.strictEqual(api.magpieServiceMultiplier('magpie', 'orbis/gpt-6.1-sol', 'Fast 1.5x'), 1.5, '显式 1.5x → 1.5');
 assert.strictEqual(api.magpieServiceMultiplier('magpie', 'work/codex/gpt-6.2-sol', 'Priority 3x'), 3, 'description 明确 Nx 优先');
 assert.strictEqual(api.magpieServiceMultiplier('magpie', 'work/codex/gpt-6.2-sol', 'priority'), 1, 'description 无具体数值 → 1');
+/* M6：tier 名明确为 priority 时才按客户端内置表给倍率；未知 tier 仍按 1。 */
+assert.strictEqual(api.providerFeeMultiplier('magpie', 'work/codex/gpt-6.2-sol', null, 'priority'), 2, 'priority + gpt-6.2-sol → 2');
+assert.strictEqual(api.providerFeeMultiplier('magpie', 'work/codex/gpt-6-luna', null, 'priority'), 1.5, 'priority + gpt-6-luna → 1.5');
+assert.strictEqual(api.providerFeeMultiplier('magpie', 'orbis/gpt-6.1-sol', null, 'priority'), 1.5, 'priority + orbis/gpt-6.1-sol → 1.5');
+assert.strictEqual(api.providerFeeMultiplier('magpie', 'work/codex/gpt-6.2-sol', null, 'unknown'), 1, '未知 tier 名 → 1（不按模型名猜）');
+/* costOf 的调用口径（空闲「本轮」也传同一组 tier 参数）：priority ×2，无 tier ×1。 */
+api.setConfig({ models: { 'work/codex/gpt-6.2-sol': flashPrice }, relayPlatforms: {} });
+assert.strictEqual(api.costOf({ output: 1000000 }, 'work/codex/gpt-6.2-sol', offPeakAt, 'magpie', 'priority'), 8, 'costOf priority ×2');
+assert.strictEqual(api.costOf({ output: 1000000 }, 'work/codex/gpt-6.2-sol', offPeakAt, 'magpie'), 4, 'costOf 无 tier 按 1');
 assert.strictEqual(JSON.stringify(api.platformFeesOf({ Orbi: platformOf({ 'gpt-6.2-sol': 0.3 }) })), JSON.stringify({ Orbi: { 'gpt-6.2-sol': 0.3 } }), 'platformFees 快照形状');
 
 /* ---- provider-aware overflow（host 新形状 key=provider\0model，value 带 provider/model）：按 provider 倍率计 ---- */

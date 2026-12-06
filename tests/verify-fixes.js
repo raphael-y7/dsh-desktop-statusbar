@@ -152,28 +152,37 @@ const bookOf = (entry) => ({ x: entry });
 
 (async () => {
 	const source = hostLib.prepare(TMP, ['sanitizePriceBook', 'fingerprintOf', 'parseFingerprint',
-		'readJsonBody', 'addUnpriced', 'isCrossSiteWrite']);
+		'readJsonBody', 'appendLegacyUnpricedEntry', 'isCrossSiteWrite']);
 	let host = null;
 	try {
 		host = await hostLib.loadHost(source, 'fixes');
 
-		console.log('\n===== ⑦ addUnpriced：模型名撞 JS 原型属性不许抛错 =====');
-		/* 复现：name='constructor' 时 `bucket[name] ?? 默认值` 取到原型上的函数，`??` 不触发
-		   → one.peak 是 undefined → `tier.input += …` 抛 TypeError。抛错发生在
-		   collectIntoLedger / backfillUnpriced 里，queueLedgerJob 随之 reject，
-		   /api/daily-usage 恒返回 ledger-failed，活跃总览整块打不开。 */
+		console.log('\n===== ⑦ 欠账 entry：模型名撞 JS 原型属性不许抛错 =====');
+		/* 旧实现把欠账塞进 `day.unpriced[model]`，模型名是 `constructor` / `__proto__`
+		   这类原型属性时 `bucket[name] ?? 默认值` 会取到原型上的函数，随后 `tier.input += …`
+		   抛 TypeError；整条 /api/daily-usage 退化成 ledger-failed。
+		   新实现里欠账是数组中的一条 entry，模型名只是字符串字段，天然不会被当成对象键。 */
 		['constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__', 'normal'].forEach((model) => {
-			const day = {};
-			host.addUnpriced(day, model, { input: 1, cacheRead: 2, cacheWrite: 3, output: 4 }, true);
-			host.addUnpriced(day, model, { input: 10, cacheRead: 0, cacheWrite: 0, output: 0 }, false);
-			assert.ok(Object.prototype.hasOwnProperty.call(day.unpriced, model), model + ' 必须建成自有属性');
-			assert.strictEqual(Object.getPrototypeOf(day.unpriced), Object.prototype,
-				model + ' 不许把欠账桶的原型改掉（__proto__ 键的老写法会）');
-			assert.strictEqual(day.unpriced[model].peak.input, 1, model + ' 高峰档累加');
-			assert.strictEqual(day.unpriced[model].peak.output, 4, model + ' 高峰档 output 累加');
-			assert.strictEqual(day.unpriced[model].offPeak.input, 10, model + ' 空闲档累加');
+			const t = Date.UTC(2026, 0, 2, 2, 0, 0);
+			const key = '2026-01-02';
+			const day = { base: { cost: 0, costByCurrency: {}, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, calls: 0 } };
+			const ledger = { priceBookVersion: 0, priceSnapshots: {}, entries: [], days: { [key]: day } };
+			const entriesByDay = new Map([[key, []]]);
+			host.appendLegacyUnpricedEntry(ledger, entriesByDay, {
+				t, sid: 'proto', p: '', m: model, k: 'peak',
+				tok: { input: 1, cacheRead: 2, cacheWrite: 3, output: 4 }, fm: 1,
+			});
+			host.appendLegacyUnpricedEntry(ledger, entriesByDay, {
+				t, sid: 'proto', p: '', m: model, k: 'offPeak',
+				tok: { input: 10, cacheRead: 0, cacheWrite: 0, output: 0 }, fm: 1,
+			});
+			const own = ledger.entries.filter((entry) => entry.m === model);
+			assert.strictEqual(own.length, 2, model + ' 必须建成两条欠账 entry');
+			assert.strictEqual(own[0].tok.i, 1, model + ' 高峰档 input 累加');
+			assert.strictEqual(own[0].tok.o, 4, model + ' 高峰档 output 累加');
+			assert.strictEqual(own[1].tok.i, 10, model + ' 空闲档 input 累加');
 		});
-		console.log('      6 个原型属性名都不抛错、都建自有属性、原型未被污染');
+		console.log('      6 个原型属性名都不抛错、都建成 entry（模型名只当字符串）');
 
 		console.log('\n===== ⑧ sanitizePriceBook：__proto__ 键不许静默丢条目/污染原型 =====');
 		/* 输入必须用 JSON.parse 造：对象字面量里的 `__proto__:` 是设原型，根本不是键；
