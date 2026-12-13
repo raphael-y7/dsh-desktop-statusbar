@@ -48,6 +48,27 @@ async function main() {
 	assert.strictEqual(m.adapterFor(undefined, undefined), null, '缺参数返回 null');
 	console.log('识别：13 家命中 / 2 类不该命中 / 适配器识别正常');
 
+	/* ------------------------------------------------ 官方适配器 baseURL 绑定 */
+	assert.strictEqual(m.officialBaseUrlForAdapter(byId('moonshot'), 'https://api.moonshot.cn/v1'), 'https://api.moonshot.cn/v1',
+		'官方主机 HTTPS 应通过');
+	assert.strictEqual(m.officialBaseUrlForAdapter(byId('moonshot'), 'https://evil.example/v1'), null,
+		'第三方主机必须拒绝（官方 key 不得外发）');
+	assert.strictEqual(m.officialBaseUrlForAdapter(byId('moonshot'), 'http://api.moonshot.cn'), null,
+		'官方主机但非 HTTPS 必须拒绝');
+	assert.strictEqual(m.officialBaseUrlForAdapter(byId('moonshot'), 'https://api.moonshot.cn.evil.example'), null,
+		'后缀伪装必须拒绝');
+	assert.strictEqual(m.officialBaseUrlForAdapter(byId('moonshot'), 'https://api.moonshot.cn:8443'), null,
+		'非标准端口必须拒绝');
+	assert.strictEqual(m.officialBaseUrlForAdapter(byId('siliconflow'), 'https://api.siliconflow.cn'), 'https://api.siliconflow.cn',
+		'SiliconFlow 国内站是官方主机');
+	assert.strictEqual(m.OFFICIAL_CREDENTIAL_REFS.has('MOONSHOT_API_KEY'), true,
+		'MOONSHOT_API_KEY 是官方适配器共享 refs，通用探测不得自动借用');
+	assert.strictEqual(m.OFFICIAL_CREDENTIAL_REFS.has('MINIMAX_API_KEY'), true,
+		'MINIMAX_API_KEY 同样属于官方凭据（不能因 adapter.refs 使用 provider 名而漏掉）');
+	assert.strictEqual(m.OFFICIAL_CREDENTIAL_REFS.has('DEEPSEEK_OFFICIAL_API_KEY'), true,
+		'provider 名派生的官方环境变量同样受保护');
+	console.log('官方 baseURL 绑定：仅精确官方主机 + HTTPS；共享 refs 有标记');
+
 	/* ------------------------------------------- provider 优先于模型名（实测坑） */
 	/* 实测 2026-10-07：WorkBuddy AI 会话跑 deepseek-v4.1-flash-sg，模型名里的 "deepseek"
 	   曾把会话认成 DeepSeek 平台，于是拿 DeepSeek 的 key 去问官方余额接口，稳定 401。
@@ -73,8 +94,16 @@ async function main() {
 	assert.strictEqual(zp.headers.authorization, 'zp-key', '智谱裸 key，不加 Bearer（cc-switch 实测）');
 	const sf = byId('siliconflow').request('sf-key');
 	assert.strictEqual(sf.url, 'https://api.siliconflow.com/v1/user/info', 'SiliconFlow 端点');
+	assert.strictEqual(sf.currency, 'USD', 'SiliconFlow 默认国际站 USD');
+	const sfCn = byId('siliconflow').request('sf-key', 'https://api.siliconflow.cn');
+	assert.strictEqual(sfCn.url, 'https://api.siliconflow.cn/v1/user/info', 'SiliconFlow 国内站端点');
+	assert.strictEqual(sfCn.currency, 'CNY', 'SiliconFlow .cn 默认 CNY');
 	const km = byId('moonshot').request('ms-key');
 	assert.strictEqual(km.url, 'https://api.moonshot.ai/v1/users/me/balance', 'Kimi 端点');
+	assert.strictEqual(km.currency, 'USD', 'Kimi 默认国际站 USD');
+	const kmCn = byId('moonshot').request('ms-key', 'https://api.moonshot.cn');
+	assert.strictEqual(kmCn.url, 'https://api.moonshot.cn/v1/users/me/balance', 'Kimi 国内站端点');
+	assert.strictEqual(kmCn.currency, 'CNY', 'Kimi .cn 默认 CNY');
 	const ds = byId('deepseek').request('ds-key');
 	assert.strictEqual(ds.url, 'https://api.deepseek.com/user/balance', 'DeepSeek 端点');
 	assert.strictEqual(ds.headers.authorization, 'Bearer ds-key', 'DeepSeek 用 Bearer');

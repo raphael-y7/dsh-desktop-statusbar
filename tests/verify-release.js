@@ -29,6 +29,11 @@ const readText = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const readJson = (rel) => JSON.parse(readText(rel));
 const exists = (rel) => fs.existsSync(path.join(ROOT, rel));
 
+/** 源码检出判定：有 .git 或 .gitignore 视为源码（发布的 npm 包里两者都没有）。 */
+function isSourceCheckout(root) {
+	return fs.existsSync(path.join(root, '.git')) || fs.existsSync(path.join(root, '.gitignore'));
+}
+
 /**
  * 极简 semver 解析：只认 `x.y.z` 或 `x.y.z-pre`。
  * 不引第三方包：这条测试要能在离线环境用普通 node 直接跑。
@@ -76,7 +81,10 @@ function compareSemver(a, b) {
 }
 
 const pkg = readJson('package.json');
-const lock = readJson('package-lock.json');
+/* 已发布的 npm 包不含 package-lock.json（npm 打包会剔除锁文件）；源码检出必须有锁。
+   先探测存在性，缺锁时按"源码 / 发布包"分别处理。 */
+const hasLock = exists('package-lock.json');
+const lock = hasLock ? readJson('package-lock.json') : null;
 const client = readText(path.join('lib', 'client.js'));
 
 /* 1. 包名与版本号格式 */
@@ -94,14 +102,21 @@ assert.strictEqual(clientVersion, pkg.version,
 	'版本号不一致：package.json = ' + pkg.version + '，client.js VERSION = ' + clientVersion);
 console.log('client.js VERSION 与 package.json 一致');
 
-/* 3. 锁文件：版本与直接依赖都要跟 package.json 对齐 */
-assert.strictEqual(lock.name, pkg.name, 'package-lock.json 的 name 与 package.json 不一致');
-assert.strictEqual(lock.version, pkg.version, 'package-lock.json 顶层 version 与 package.json 不一致');
-assert.ok(lock.packages !== undefined && lock.packages[''] !== undefined, 'package-lock.json 缺 packages[""] 段');
-assert.strictEqual(lock.packages[''].version, pkg.version, 'package-lock.json 的 packages[""].version 与 package.json 不一致');
-assert.deepStrictEqual(lock.packages[''].dependencies, pkg.dependencies,
-	'直接依赖被改动了：package-lock.json 与 package.json 的 dependencies 不一致');
-console.log('package-lock.json 版本与依赖一致');
+/* 3. 锁文件：源码里必须有锁并跟 package.json 对齐；已发布的 npm 包内没有锁文件，
+      此时跳过（包内无锁也能跑功能），但源码检出缺锁必须报错。 */
+if (hasLock) {
+	assert.strictEqual(lock.name, pkg.name, 'package-lock.json 的 name 与 package.json 不一致');
+	assert.strictEqual(lock.version, pkg.version, 'package-lock.json 顶层 version 与 package.json 不一致');
+	assert.ok(lock.packages !== undefined && lock.packages[''] !== undefined, 'package-lock.json 缺 packages[""] 段');
+	assert.strictEqual(lock.packages[''].version, pkg.version, 'package-lock.json 的 packages[""].version 与 package.json 不一致');
+	assert.deepStrictEqual(lock.packages[''].dependencies, pkg.dependencies,
+		'直接依赖被改动了：package-lock.json 与 package.json 的 dependencies 不一致');
+	console.log('package-lock.json 版本与依赖一致');
+} else {
+	assert.ok(!isSourceCheckout(ROOT),
+		'源码检出缺 package-lock.json：发布一致性检查需要锁文件，请恢复它');
+	console.log('未发现 package-lock.json（已发布 npm 包不含锁文件），跳过锁文件一致性检查');
+}
 
 /* 4. `files` 清单：每一项都必须能对应到真实路径（写错名字时 npm 会静默漏包） */
 assert.ok(Array.isArray(pkg.files) && pkg.files.length > 0, 'package.json 缺 files 清单');

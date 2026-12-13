@@ -18,8 +18,8 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { pathToFileURL } = require('node:url')
 const zlib = require('node:zlib')
+const hostLib = require('./_host-lib.js')
 
 const ROOT = path.join(__dirname, '..')
 const INDEX = path.join(ROOT, 'lib', 'index.js')
@@ -80,67 +80,9 @@ function usage(input, output = 0, cacheRead = 0, cacheWrite = 0) {
   return { inputTokens: input, outputTokens: output, cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite }
 }
 
-function hit(handler, pathname, options = {}) {
-  return new Promise((resolve, reject) => {
-    const listeners = {}
-    const req = {
-      url: pathname,
-      method: options.method || 'GET',
-      headers: { host: '127.0.0.1:19387' },
-      socket: { remoteAddress: '127.0.0.1' },
-      on(name, fn) {
-        listeners[name] = (listeners[name] || []).concat(fn)
-        return req
-      },
-      destroy() {},
-    }
-    let status = null
-    let text = null
-    const res = {
-      writeHead(code) { status = code },
-      end(body) { text = body },
-    }
-    Promise.resolve(handler(req, res)).then(() => {
-      resolve({ status, body: text === null ? null : JSON.parse(text) })
-    }, reject)
-    if (options.body !== undefined) {
-      for (const fn of listeners.data || []) fn(options.body)
-    }
-    for (const fn of listeners.end || []) fn()
-  })
-}
-
-async function loadHost(home, tag) {
-  process.env.DSH_HOME = home
-  globalThis.setInterval = () => 0
-  const mod = await import(pathToFileURL(INDEX).href + '?ledger-entries=' + encodeURIComponent(tag))
-  let handler = null
-  const realFetch = globalThis.fetch
-  globalThis.fetch = async () => new Response(null, { status: 503 })
-  try {
-    mod.apply({
-      logger: { info() {}, warn() {}, error() {} },
-      effect: (fn) => fn(),
-      sessionProjections: { register: () => () => {} },
-      webServer: {
-        register: (route) => {
-          if (route.path === API) handler = route.handler
-          return () => {}
-        },
-      },
-      credentials: {
-        resolve: async () => null,
-        set: async () => {},
-        unset: async () => {},
-      },
-      get: () => undefined,
-    })
-  } finally {
-    globalThis.fetch = realFetch
-  }
-  assert.equal(typeof handler, 'function', 'Host API route captured through mod.apply')
-  return handler
-}
+/* 共享的 hit / loadHost（见 _host-lib.js），三个台账测试不再各复制一份。 */
+const hit = hostLib.hit
+const loadHost = (home, tag) => hostLib.loadApi(INDEX, home, tag)
 
 function ledgerFileOf(home) {
   return path.join(home, 'dsh-status-bar', 'usage-ledger.json')

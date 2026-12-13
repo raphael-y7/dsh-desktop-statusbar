@@ -1,0 +1,375 @@
+/**
+ * task-30 同会话卸载/重挂载保留最后有效显示值（3.1.1 增量回归）。
+ *
+ * 覆盖：
+ *  - 同会话卸载后宿主暂时无投影：本轮 / 总计 / 圆环按 sessionId 回放；
+ *  - A→B→A：B 从未成功仍为空，回 A 恢复；
+ *  - 间歇缺投影 + 正常低值与零价替换（不能被缓存钉死）；
+ *  - 只有 last、没有 calls 时：本轮用 last，总计保留已有缓存；
+ *  - 跨币种：重挂载后金额与符号都保持原币种；
+ *  - sessionStorage 只写数值、有界、非每帧写；
+ *  - 正常场景 UI 与 3.1.0 基线的已知预期值一致（不依赖包外 base-client.js）。
+ *
+ * 全程离线：不访问网络、不读写真实 DSH_HOME。
+ * Run: node tests/verify-remount.js
+ */
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const assert = require('assert');
+
+const CLIENT = path.join(__dirname, '..', 'lib', 'client.js');
+const STORAGE_KEY = 'dsh.desktopStatusBar.v1';
+const REMOUNT_KEY = 'dsh.desktopStatusBar.remount.v1';
+
+const MODELS = {
+	'cny-model': { tiered: false, currency: 'CNY', peak: { input: 7, cacheRead: 1, cacheWrite: 1, output: 14 }, offPeak: { input: 7, cacheRead: 1, cacheWrite: 1, output: 14 } },
+	'usd-model': { tiered: false, currency: 'USD', peak: { input: 2, cacheRead: 0.5, cacheWrite: 0.5, output: 4 }, offPeak: { input: 2, cacheRead: 0.5, cacheWrite: 0.5, output: 4 } },
+	'free-model': { tiered: false, currency: 'CNY', peak: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }, offPeak: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 } }
+};
+const CONFIG = {
+	version: 6, priceVersion: 999, priceConfigured: true, contextMeter: true,
+	segments: ['lastCost', 'cost'],
+	hidden: ['status', 'counts', 'cacheHit', 'tps', 'ttft', 'sessionTime', 'balance'],
+	currency: 'CNY', models: MODELS, modelOrder: Object.keys(MODELS),
+	relayPlatforms: {}, relayPlatformOrder: [], harmony: false, holidayDays: []
+};
+
+function makeHooks() { return { values: [], deps: [], index: 0, pending: [] }; }
+let activeHooks = null;
+function withHooks(bucket, fn) {
+	const prev = activeHooks;
+	activeHooks = bucket;
+	bucket.index = 0;
+	bucket.pending = [];
+	let out;
+	try { out = fn(); } finally { activeHooks = prev; }
+	const queued = bucket.pending;
+	bucket.pending = [];
+	queued.forEach((one) => one());
+	return out;
+}
+function hookSlot(init) {
+	if (activeHooks === null) return { get: () => undefined, set: () => {} };
+	const bucket = activeHooks;
+	const at = bucket.index;
+	bucket.index += 1;
+	if (bucket.values.length <= at) bucket.values[at] = typeof init === 'function' ? init() : init;
+	return { get: () => bucket.values[at], set: (value) => { bucket.values[at] = typeof value === 'function' ? value(bucket.values[at]) : value; } };
+}
+const reactStub = {
+	createElement(type, props, ...children) { return { type: type, props: props === null || props === undefined ? {} : props, children: children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false) }; },
+	useState: (init) => { const slot = hookSlot(init); return [slot.get(), slot.set]; },
+	useEffect: () => { hookSlot(undefined); },
+	useLayoutEffect: () => { hookSlot(undefined); },
+	useRef: (init) => hookSlot({ current: init === undefined ? null : init }).get(),
+	useSyncExternalStore: (subscribe, snapshot) => { hookSlot(undefined); return snapshot(); },
+	useCallback: (fn) => { hookSlot(undefined); return fn; },
+	useMemo: (fn) => { hookSlot(undefined); return fn(); },
+	Fragment: Symbol('Fragment')
+};
+
+function loadClient(clientPath, options) {
+	const opts = options || {};
+	let code = fs.readFileSync(clientPath, 'utf8');
+	const marker = '\t\texports.apply = apply;';
+	assert.ok(code.includes(marker), clientPath + ' 的 exports.apply 标记找不到');
+	code = code.replace(marker, '\t\texports.__test = { StatusBar, segmentView, setConfig, REFERENCE_RATE };\n' + marker);
+	const local = new Map([[STORAGE_KEY, JSON.stringify(CONFIG)]]);
+	const storage = opts.storage || {
+		map: new Map(), writes: 0,
+		getItem: (k) => (storage.map.has(k) ? storage.map.get(k) : null),
+		setItem: (k, v) => { storage.writes += 1; storage.map.set(k, String(v)); },
+		removeItem: (k) => { storage.map.delete(k); }
+	};
+	const fakeWindow = {
+		localStorage: {
+			getItem: (k) => (local.has(k) ? local.get(k) : null),
+			setItem: (k, v) => { local.set(k, v); },
+			removeItem: (k) => { local.delete(k); }
+		},
+		fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: false, reason: 'offline-test' }) }),
+		setInterval: () => 0, clearInterval: () => {},
+		setTimeout: () => 0, clearTimeout: () => {},
+		addEventListener: () => {}, removeEventListener: () => {},
+		innerWidth: 1280, innerHeight: 800
+	};
+	if (opts.sessionStorage !== false) fakeWindow.sessionStorage = storage;
+	const documentStub = {
+		querySelector: () => null, querySelectorAll: () => [],
+		createElement: () => ({ dataset: {}, style: {}, appendChild() {} }),
+		head: { appendChild() {} }, body: {},
+		addEventListener: () => {}, removeEventListener: () => {}
+	};
+	const sandbox = {
+		window: fakeWindow, document: documentStub,
+		console, Promise, Date, Math, JSON, Object, Array, Number, String, Boolean, Symbol, Set, Map, Error,
+		setTimeout: () => 0, clearTimeout: () => 0,
+		AbortController: AbortController, AbortSignal: AbortSignal
+	};
+	sandbox.globalThis = sandbox;
+	let captured = null;
+	fakeWindow.__ModuleLoader__ = { load: (entry) => { captured = entry; } };
+	vm.createContext(sandbox);
+	vm.runInContext(code, sandbox, { filename: path.basename(clientPath) });
+	const api = captured.factory((name) => {
+		if (name === 'react') return reactStub;
+		throw new Error('unexpected require: ' + name);
+	}).__test;
+	api.setConfig({ models: MODELS, currency: 'CNY' });
+	return { api: api, storage: storage };
+}
+
+const DICT = {
+	f_cost: '总计 {symbol}{cost}', f_lastCost: '本轮 {symbol}{cost}',
+	f_tokensTotal: '总计用量', f_tokensTurn: '本轮用量',
+	f_tokensHit: '输入(命中缓存)', f_tokensMiss: '输入(未命中缓存)', f_tokensOut: '输出'
+};
+const t = (key, params) => {
+	let out = DICT[key] === undefined ? '<' + key + '>' : DICT[key];
+	if (params) out = out.replace(/\{(\w+)\}/g, (m, n) => (n in params ? String(params[n]) : m));
+	return out;
+};
+const textOf = (node) => {
+	if (node === null || node === undefined || node === false) return '';
+	if (typeof node === 'string' || typeof node === 'number') return String(node);
+	if (Array.isArray(node)) return node.map(textOf).join('');
+	return textOf(node.children);
+};
+const collectByClass = (node, cls) => {
+	const out = [];
+	(function walk(one) {
+		if (one === null || one === undefined || typeof one !== 'object') return;
+		if (Array.isArray(one)) { one.forEach(walk); return; }
+		const className = one.props === undefined || one.props.className === undefined ? '' : String(one.props.className);
+		if (className.split(/\s+/).indexOf(cls) !== -1) out.push(one);
+		walk(one.children);
+	})(node);
+	return out;
+};
+const ringPercent = (tree) => {
+	const nodes = collectByClass(tree, 'dsb-ring-percent');
+	return nodes.length === 0 ? null : textOf(nodes[0]);
+};
+const callOf = (model, input, at) => ({ at: at, provider: 'official', model: model, input: input, cacheRead: 0, cacheWrite: 0, output: 0 });
+function usageOf(calls, currentCalls, lastCalls, turn) {
+	const models = {};
+	calls.forEach((one) => {
+		if (models[one.model] === undefined) models[one.model] = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
+		models[one.model].input += one.input || 0;
+		models[one.model].cacheRead += one.cacheRead || 0;
+		models[one.model].cacheWrite += one.cacheWrite || 0;
+		models[one.model].output += one.output || 0;
+	});
+	const win = (list) => (list === null || list === undefined ? null : { calls: list });
+	return { models: models, calls: calls, current: win(currentCalls), last: win(lastCalls), turn: turn };
+}
+const pressureOf = (used, windowSize) => ({ projectedTokens: used, contextWindow: windowSize });
+const sessionState = { running: false, partial: null, runningCalls: [], lastAgentError: null, pendingApprovals: [] };
+const chatState = { timeline: undefined, partial: null, runningCalls: [] };
+const sessionHook = (selector) => (typeof selector === 'function' ? selector(sessionState) : sessionState);
+const chatHook = (selector) => (typeof selector === 'function' ? selector(chatState) : chatState);
+
+function makeBar(api, projections, sessionId, hooks) {
+	const bucket = hooks || makeHooks();
+	let current = projections;
+	const props = () => ({
+		t: t, useProjection: (name) => current[name], useSession: sessionHook,
+		useSessions: () => undefined, useChat: chatHook, sessionId: sessionId
+	});
+	return {
+		render: () => withHooks(bucket, () => api.StatusBar(props())),
+		update: (next) => { current = next; },
+		remount: () => withHooks(makeHooks(), () => api.StatusBar(props()))
+	};
+}
+let checks = 0;
+function ok(cond, message) { assert.ok(cond, message); checks += 1; }
+function eq(actual, expected, message) { assert.strictEqual(actual, expected, message); checks += 1; }
+function has(text, part, message) { ok(text.includes(part), message + '（实际：' + text + '）'); }
+function lacks(text, part, message) { ok(text.indexOf(part) === -1, message + '（实际：' + text + '）'); }
+
+const loaded = loadClient(CLIENT);
+const api = loaded.api;
+const storage = loaded.storage;
+const callA = callOf('cny-model', 1000000, 1700000000000);
+const usageA = usageOf([callA], [callA], null, 1);
+const projA = {
+	desktopStatusbarUsage: usageA,
+	desktopStatusbarModel: { provider: 'official', model: 'cny-model' },
+	contextPressure: pressureOf(620000, 1000000),
+	contextBreakdown: { systemTokens: 1900, toolsTokens: 7300, messageTokens: 181000 }
+};
+
+/* ================================================================ 一、同会话卸载重挂载 */
+{
+	const bar = makeBar(api, projA, 's1');
+	let tree = bar.render();
+	let text = textOf(tree);
+	has(text, '本轮 ¥7.00', 'A1 初始本轮');
+	has(text, '总计 ¥7.00', 'A1 初始总计');
+	eq(ringPercent(tree), '62', 'A1 初始圆环');
+	const writesAfterFirst = storage.writes;
+	for (let i = 0; i < 5; i += 1) bar.render();
+	eq(storage.writes, writesAfterFirst, 'A2 同值连续渲染不重复写 sessionStorage');
+	tree = bar.remount();
+	text = textOf(tree);
+	has(text, '本轮 ¥7.00', 'A3 同会话卸载重挂载（宿主无投影）保持本轮');
+	has(text, '总计 ¥7.00', 'A3 同会话卸载重挂载保持总计');
+	eq(ringPercent(tree), '62', 'A3 同会话卸载重挂载保持圆环');
+	const raw = storage.map.get(REMOUNT_KEY) || '';
+	ok(raw.includes('"sessions"') && raw.includes('"s1"'), 'A4 sessionStorage 保存会话键');
+	ok(raw.includes('"calls"') === false && raw.includes('"messages"') === false && raw.includes('"content"') === false
+		&& raw.includes('"apiKey"') === false && raw.includes('"authorization"') === false, 'A5 不持久化调用记录/对话/凭据');
+	const reloaded = loadClient(CLIENT, { storage: storage });
+	text = textOf(makeBar(reloaded.api, { desktopStatusbarUsage: undefined, desktopStatusbarModel: undefined, contextPressure: undefined, contextBreakdown: undefined }, 's1').remount());
+	has(text, '本轮 ¥7.00', 'A6 同一份 sessionStorage（模拟页面重载）恢复本轮');
+	has(text, '总计 ¥7.00', 'A6 同一份 sessionStorage（模拟页面重载）恢复总计');
+	console.log('一 同会话卸载重挂载：本轮/总计/圆环保持，写入有界且不每帧');
+}
+
+/* ================================================================ 二、A→B→A */
+{
+	const blank = () => makeBar(api, { desktopStatusbarUsage: undefined, desktopStatusbarModel: undefined, contextPressure: undefined, contextBreakdown: undefined }, 's2').remount();
+	let text = textOf(blank());
+	has(text, '本轮 -', 'B1 从未成功的新会话本轮为空');
+	has(text, '总计 -', 'B1 从未成功的新会话总计为空');
+	eq(ringPercent(blank()), null, 'B1 从未成功的新会话圆环为空');
+	text = textOf(makeBar(api, { desktopStatusbarUsage: undefined, desktopStatusbarModel: undefined, contextPressure: undefined, contextBreakdown: undefined }, 's1').remount());
+	has(text, '本轮 ¥7.00', 'B2 A→B→A 回到 A 恢复本轮');
+	has(text, '总计 ¥7.00', 'B2 回到 A 恢复总计');
+	eq(ringPercent(makeBar(api, { desktopStatusbarUsage: undefined, desktopStatusbarModel: undefined, contextPressure: undefined, contextBreakdown: undefined }, 's1').remount()), '62', 'B2 回到 A 恢复圆环');
+	console.log('二 A→B→A：新会话仍为空，回 A 恢复');
+}
+
+/* ================================================================ 三、间歇缺投影 + 正常低值替换 */
+{
+	const bar = makeBar(api, projA, 's1');
+	bar.render();
+	bar.update({ desktopStatusbarUsage: undefined, desktopStatusbarModel: undefined, contextPressure: undefined, contextBreakdown: undefined });
+	let text = textOf(bar.render());
+	has(text, '本轮 ¥7.00', 'C1 同组件间歇缺投影保持本轮');
+	const lowCall = callOf('cny-model', 100000, 1700000600000);
+	const lowUsage = usageOf([callA, lowCall], [lowCall], null, 2);
+	bar.update({
+		desktopStatusbarUsage: lowUsage,
+		desktopStatusbarModel: { provider: 'official', model: 'cny-model' },
+		contextPressure: pressureOf(200000, 1000000),
+		contextBreakdown: { systemTokens: 1000, toolsTokens: 2000, messageTokens: 50000 }
+	});
+	text = textOf(bar.render());
+	has(text, '本轮 ¥0.70', 'C2 正常低值替换为本轮 ¥0.70');
+	has(text, '总计 ¥7.70', 'C2 正常低值下总计累计 ¥7.70');
+	bar.update({ desktopStatusbarUsage: undefined, desktopStatusbarModel: undefined, contextPressure: undefined, contextBreakdown: undefined });
+	text = textOf(bar.render());
+	has(text, '本轮 ¥0.70', 'C3 低值之后再次缺投影仍保持 ¥0.70');
+	text = textOf(makeBar(api, { desktopStatusbarUsage: undefined, desktopStatusbarModel: undefined, contextPressure: undefined, contextBreakdown: undefined }, 's1').remount());
+	has(text, '本轮 ¥0.70', 'C4 卸载重挂载保留替换后的低值');
+	/* 先重挂载回放旧高值，再收到真实低值：不能让回放值变成粘性下限 */
+	const seedHigh = makeBar(api, projA, 's-low');
+	seedHigh.render();
+	const freshLow = makeBar(api, { desktopStatusbarUsage: undefined, desktopStatusbarModel: undefined, contextPressure: undefined, contextBreakdown: undefined }, 's-low');
+	has(textOf(freshLow.render()), '本轮 ¥7.00', 'C5 重挂载先回放旧高值');
+	freshLow.update({
+		desktopStatusbarUsage: lowUsage,
+		desktopStatusbarModel: { provider: 'official', model: 'cny-model' },
+		contextPressure: pressureOf(200000, 1000000),
+		contextBreakdown: { systemTokens: 1000, toolsTokens: 2000, messageTokens: 50000 }
+	});
+	has(textOf(freshLow.render()), '本轮 ¥0.70', 'C6 重挂载后真实低值仍能替换旧高值');
+	console.log('三 间歇缺投影：低值正常替换，重挂载保留替换后值');
+}
+
+/* ================================================================ 四、只有 last、没有 calls */
+{
+	const seed = makeBar(api, projA, 's1');
+	seed.render();
+	const lastPayload = { calls: [callA], input: 1000000, cacheRead: 0, cacheWrite: 0, output: 0 };
+	const lastOnly = {
+		models: usageA.models, calls: [], current: null,
+		last: lastPayload, turn: 2
+	};
+	const text = textOf(makeBar(api, {
+		desktopStatusbarUsage: lastOnly,
+		desktopStatusbarModel: { provider: 'official', model: 'cny-model' },
+		contextPressure: undefined, contextBreakdown: undefined
+	}, 's1').remount());
+	has(text, '本轮 ¥7.00', 'D1 只有 last：本轮从最后完成轮恢复');
+	has(text, '总计 ¥7.00', 'D2 只有 last 无 calls：总计保留已有缓存');
+	console.log('四 只有 last 无 calls：本轮恢复、总计保留');
+}
+
+/* ================================================================ 五、零价与跨币种 */
+{
+	const freeCall = callOf('free-model', 1000000, 1700000000000);
+	const freeUsage = usageOf([freeCall], [freeCall], null, 1);
+	const freeProj = {
+		desktopStatusbarUsage: freeUsage,
+		desktopStatusbarModel: { provider: 'official', model: 'free-model' },
+		contextPressure: pressureOf(100000, 1000000), contextBreakdown: undefined
+	};
+	let text = textOf(makeBar(api, freeProj, 'free').render());
+	has(text, '本轮 ¥0.00', 'E1 合法零价本轮 ¥0.00');
+	has(text, '总计 ¥0.00', 'E1 合法零价总计 ¥0.00');
+	text = textOf(makeBar(api, { desktopStatusbarUsage: undefined, desktopStatusbarModel: undefined, contextPressure: undefined, contextBreakdown: undefined }, 'free').remount());
+	has(text, '本轮 ¥0.00', 'E2 零价卸载重挂载仍 ¥0.00，不变成横杠');
+	has(text, '总计 ¥0.00', 'E2 零价卸载重挂载总计仍 ¥0.00');
+
+	const cnyCall = callOf('cny-model', 1000000, 1700000000000);
+	const usdCall = callOf('usd-model', 2000000, 1700000600000);
+	const usdUsage = usageOf([cnyCall, usdCall], [usdCall], null, 2);
+	const usdProj = {
+		desktopStatusbarUsage: usdUsage,
+		desktopStatusbarModel: { provider: 'official', model: 'usd-model' },
+		contextPressure: pressureOf(300000, 1000000), contextBreakdown: undefined
+	};
+	text = textOf(makeBar(api, usdProj, 'usd').render());
+	const rate = api.REFERENCE_RATE;
+	const expectedTotal = (7 / rate + 4).toFixed(2);
+	has(text, '本轮 $4.00', 'E3 跨币种初始本轮 $4.00');
+	has(text, '总计 $' + expectedTotal, 'E3 跨币种初始总计 $' + expectedTotal);
+	text = textOf(makeBar(api, { desktopStatusbarUsage: undefined, desktopStatusbarModel: undefined, contextPressure: undefined, contextBreakdown: undefined }, 'usd').remount());
+	has(text, '本轮 $4.00', 'E4 跨币种重挂载保持 $4.00');
+	has(text, '总计 $' + expectedTotal, 'E4 跨币种重挂载保持 $' + expectedTotal);
+	lacks(text, '¥', 'E4 跨币种重挂载不落回 ¥');
+	console.log('五 零价与跨币种：零价不被当空，重挂载保持原币种');
+}
+
+/* ================================================================ 六、sessionStorage 有界 & 无存储回退 */
+{
+	for (let i = 0; i < 10; i += 1) {
+		const one = makeBar(api, projA, 'bounded-' + String(i));
+		one.render();
+	}
+	const stored = JSON.parse(storage.map.get(REMOUNT_KEY));
+	const ids = Object.keys(stored.sessions);
+	ok(ids.length <= 8, 'F1 sessionStorage 会话数有界（<=8，实际 ' + String(ids.length) + '）');
+
+	const bare = loadClient(CLIENT, { sessionStorage: false });
+	const bareApi = bare.api;
+	const first = makeBar(bareApi, projA, 'memory-s1');
+	first.render();
+	const text = textOf(makeBar(bareApi, { desktopStatusbarUsage: undefined, desktopStatusbarModel: undefined, contextPressure: undefined, contextBreakdown: undefined }, 'memory-s1').remount());
+	has(text, '本轮 ¥7.00', 'F2 无 sessionStorage 时模块内存回退仍保持本轮');
+	has(text, '总计 ¥7.00', 'F2 无 sessionStorage 时模块内存回退仍保持总计');
+	console.log('六 存储：有界、无 sessionStorage 时回退模块内存');
+}
+
+/* ================================================================ 七、UI 保持 */
+{
+	const tree = makeBar(api, projA, 'ui').render();
+	eq(collectByClass(tree, 'dsb-seg').length, 2, 'G1 正常场景仍是两个可见段');
+	eq(ringPercent(tree), '62', 'G2 正常场景圆环不变');
+	/* 3.1.0 基线正常场景的已知拼接文本（task-39 已用原版实际渲染核对）。 */
+	eq(textOf(tree), '62本轮 ¥7.00|总计 ¥7.00', 'G3 正常场景文本与基线一致');
+	/* G4 不再重复 G1 的正常场景计数，改锁同会话重挂载回放后的段数。 */
+	const remountTree = makeBar(api, {
+		desktopStatusbarUsage: undefined, desktopStatusbarModel: undefined,
+		contextPressure: undefined, contextBreakdown: undefined
+	}, 'ui').remount();
+	eq(collectByClass(remountTree, 'dsb-seg').length, 2, 'G4 重挂载回放后段数仍为 2');
+	console.log('七 UI：正常场景文本/段数/圆环保持');
+}
+
+console.log('');
+console.log('REMOUNT CHECKS PASSED (' + String(checks) + ' assertions)');

@@ -45,7 +45,8 @@ const injected = code.replace(marker,
 	'\t\texports.__test = { zh: zh, en: en, SettingsSection: SettingsSection, StatusBar: StatusBar, '
 	+ 'segmentView: segmentView, segmentText: segmentText, setConfig: setConfig, snapshot: snapshot, '
 	+ 'DEFAULT_PRICES: DEFAULT_PRICES, STORAGE_KEY: STORAGE_KEY, ensureRelayState: ensureRelayState, '
-	+ 'relaySnapshot: relaySnapshot, setDevMode: setDevMode };\n' + marker);
+	+ 'relaySnapshot: relaySnapshot, setDevMode: setDevMode, postRelayState: postRelayState, '
+	+ 'refreshRelayState: refreshRelayState };\n' + marker);
 assert.ok(injected !== code, '插桩导出失败（找不到 exports.apply 那行）');
 
 /* ------------------------------------------------------------ 最小替身 */
@@ -452,12 +453,12 @@ console.log('\n===== ② 官方目录：默认全部已加入（价格卡），�
 	const noBaseModels = noBase.api.snapshot().models;
 	assert.strictEqual(noBase.api.snapshot().priceVersion, 10, 'v6 → v10 迁移后版本号升到 10');
 	assert.deepStrictEqual(plain(noBaseModels['my-usd']), {
-		/* 3.0.4 起：USD 显示值折成 CNY（4 × 6.742424 = 26.97 …），原始 USD 值进 base。 */
-		tiered: false, currency: 'CNY',
-		peak: { input: 26.97, cacheRead: 1.35, cacheWrite: 33.71, output: 134.85 },
-		offPeak: { input: 26.97, cacheRead: 1.35, cacheWrite: 33.71, output: 134.85 },
-		base: { currency: 'USD', peak: { input: 4, cacheRead: 0.2, cacheWrite: 5, output: 20 }, offPeak: null }
-	}, 'v7 迁移：USD 条目显示值折 CNY、base 保留原始 USD 值');
+		/* 条目自带 USD：读回保持 USD、数值原样；base 补成 USD 原值锚点（offPeak 按 normalizeModels 口径为 peak 副本）。 */
+		tiered: false, currency: 'USD',
+		peak: { input: 4, cacheRead: 0.2, cacheWrite: 5, output: 20 },
+		offPeak: { input: 4, cacheRead: 0.2, cacheWrite: 5, output: 20 },
+		base: { currency: 'USD', peak: { input: 4, cacheRead: 0.2, cacheWrite: 5, output: 20 }, offPeak: { input: 4, cacheRead: 0.2, cacheWrite: 5, output: 20 } }
+	}, 'v7 迁移：USD 条目保持 USD 原值、base 补成 USD 锚点');
 	assert.deepStrictEqual(plain(noBaseModels['deepseek-flash']), {
 		tiered: true, currency: 'CNY',
 		peak: { input: 99, cacheRead: 0.04, cacheWrite: 0, output: 8 },
@@ -466,7 +467,7 @@ console.log('\n===== ② 官方目录：默认全部已加入（价格卡），�
 	}, 'v7 迁移不改数值，只补基准价');
 	console.log('      v7 迁移：旧条目补基准价（= 当前值 + 当前币种，数值不变）');
 
-	/* 目录渲染：10 厂商，每个官方模型直接是价格卡（无点名字按钮） */
+	/* 目录渲染：11 厂商，每个官方模型直接是价格卡（无点名字按钮） */
 	const bucket = inst.hooks();
 	const props = { t: t, useProjection: () => undefined };
 	const render = () => withHooks(bucket, () => api.SettingsSection(props));
@@ -514,7 +515,7 @@ console.log('\n===== ② 官方目录：默认全部已加入（价格卡），�
 	assert.strictEqual(savedModels(inst)['GLM-5.3'], undefined, '删除后价格库里不再有该官方模型');
 	tree = render();
 	assert.deepStrictEqual(findAll(vendorByKey('zhipu'), (one) => hasClass(one, 'dsb-model')).map((one) => one.props.key),
-		['GLM-5.3-Flash', 'GLM-5.3-FlashX'], '被删除的官方模型不再显示');
+		['GLM-5.4', 'GLM-5.3-FlashX', 'GLM-5.3-Flash'], '被删除的官方模型不再显示');
 
 	/* 恢复默认：删掉的官方模型按官网价全部找回；自建条目与 feeMultiplier 保留 */
 	buttonsByLabel(tree, t('reset'))[0].props.onClick();
@@ -528,7 +529,7 @@ console.log('\n===== ② 官方目录：默认全部已加入（价格卡），�
 	assert.ok(savedModels(inst)['my-model'] !== undefined, '恢复默认保留自建条目');
 	assert.strictEqual(savedModels(inst)['my-model'].feeMultiplier, 3, '恢复默认保留自建条目的费用倍率');
 	assert.deepStrictEqual(findAll(vendorByKey('zhipu'), (one) => hasClass(one, 'dsb-model')).map((one) => one.props.key),
-		['GLM-5.3', 'GLM-5.3-Flash', 'GLM-5.3-FlashX'], '恢复默认后目录行回来');
+		['GLM-5.4', 'GLM-5.3', 'GLM-5.3-FlashX', 'GLM-5.3-Flash'], '恢复默认后目录行回来');
 	console.log('      播种 ' + CATALOG_NAMES.length + ' 个官方模型（已有条目不动）；目录只有价格卡；删除后行消失；恢复默认找回');
 }
 
@@ -1253,7 +1254,136 @@ const USER_SECRET = 'user-42';
 	assert.strictEqual(noticeShown(state, 'priceEndpointInvalid'), false, '同步失败时不显示 priceEndpointInvalid');
 	relayPostOutcome = 'ok';
 	console.log('      同步失败/抛错只 console.warn，不显示 priceRelaySyncFailed；校验提示照常');
+
+	/* 删除平台：宿主删除失败时本地档案必须保留（先宿主成功后本地）。 */
+	await saveNewPlatform('delete-fail', 'https://relay.example.com/balance');
+	assert.ok(savedPlatforms()['delete-fail'] !== undefined, '前置：delete-fail 已保存');
+	relayPostOutcome = 'fail';
+	const deleteFailWarns = await withWarnCapture(async () => {
+		buttonsByLabel(platformRow(state.tree, 'delete-fail'), t('priceRemove'))[0].props.onClick();
+		await settle();
+		rerender(state);
+	});
+	assert.ok(savedPlatforms()['delete-fail'] !== undefined, '宿主删除失败时本地平台档案必须保留');
+	assert.ok(deleteFailWarns.some((line) => line.indexOf(relayFailureNotice('relay-config-failed')) !== -1),
+		'删除失败写 console.warn');
+	relayPostOutcome = 'ok';
+	buttonsByLabel(platformRow(state.tree, 'delete-fail'), t('priceRemove'))[0].props.onClick();
+	await settle();
+	rerender(state);
+	assert.strictEqual(savedPlatforms()['delete-fail'], undefined, '宿主删除成功后才删本地档案');
 	console.log('      气泡无第三方字段；平台增删改；模型下拉→倍率落库；secret 一次性；地址留空=只按倍率；旧 relay 迁移成平台；旧档案模型只回显');
+}
+
+/* ====================================================================
+   ③-0 凭据更新后不复制旧值
+   ==================================================================== */
+console.log('\n===== ③-0 凭据更新后不复制旧值 =====');
+{
+	const channelA = {
+		channelKey: 'rotate-a',
+		endpoint: '', tokenHeader: 'authorization', userIdHeader: '', tokenPrefix: 'Bearer ',
+		balancePath: '', currency: '', feeMultiplier: 1, balanceDivisor: null,
+		tokenConfigured: true, userIdConfigured: true, token: 'old-a-token', userId: 'old-a-user'
+	};
+	const channelB = {
+		channelKey: 'rotate-b',
+		endpoint: '', tokenHeader: 'authorization', userIdHeader: '', tokenPrefix: 'Bearer ',
+		balancePath: '', currency: '', feeMultiplier: 1, balanceDivisor: null,
+		tokenConfigured: true, userIdConfigured: true, token: 'b-token', userId: 'b-user'
+	};
+	let channels = [channelA, channelB];
+	let postOutcome = 'ok';
+	const redact = (one) => {
+		const copy = Object.assign({}, one);
+		delete copy.token;
+		delete copy.userId;
+		return copy;
+	};
+	const inst = loadClient((url, init) => {
+		if (String(url).indexOf('/api/relay-balance-config') !== -1) {
+			if (init !== undefined && init.method === 'POST') {
+				if (postOutcome === 'fail') {
+					return Promise.resolve({ json: () => Promise.resolve({ ok: false, reason: 'relay-config-failed' }) });
+				}
+				const body = JSON.parse(init.body);
+				channels = channels.map((one) => one.channelKey === body.channelKey
+					? Object.assign({}, one, {
+						endpoint: body.endpoint === undefined ? one.endpoint : body.endpoint,
+						token: body.token === undefined ? one.token : body.token,
+						userId: body.userId === undefined ? one.userId : body.userId,
+						tokenConfigured: body.token === undefined ? one.tokenConfigured : body.token.length > 0,
+						userIdConfigured: body.userId === undefined ? one.userIdConfigured : body.userId.length > 0
+					})
+					: one);
+				/* 模拟真实 Host：POST 响应包含全部平台但脱敏。 */
+				return Promise.resolve({ json: () => Promise.resolve({ ok: true, channels: channels.map(redact) }) });
+			}
+			return Promise.resolve({ json: () => Promise.resolve({ ok: true, channels: channels }) });
+		}
+		return Promise.resolve({ json: () => Promise.resolve({ ok: false, reason: 'test' }) });
+	});
+	const api = inst.api;
+	await api.ensureRelayState();
+	assert.strictEqual(api.relaySnapshot().models['rotate-a'].token, 'old-a-token', '前置：GET 拿到 A 旧明文');
+	assert.strictEqual(api.relaySnapshot().models['rotate-b'].token, 'b-token', '前置：GET 拿到 B 明文');
+	const saved = await api.postRelayState({ channelKey: 'rotate-a', token: 'new-a-token' });
+	assert.strictEqual(saved.ok, true, 'POST 成功');
+	assert.strictEqual(api.relaySnapshot().models['rotate-a'].token, undefined,
+		'POST 成功后 A 的旧 token 失效');
+	assert.strictEqual(api.relaySnapshot().models['rotate-a'].userId, 'old-a-user',
+		'A 未修改的 userId 保留');
+	assert.strictEqual(api.relaySnapshot().models['rotate-b'].token, 'b-token',
+		'改 A 不得丢 B 已 GET 的 token');
+	assert.strictEqual(api.relaySnapshot().models['rotate-b'].userId, 'b-user',
+		'改 A 不得丢 B 已 GET 的 userId');
+	await api.refreshRelayState();
+	assert.strictEqual(api.relaySnapshot().models['rotate-a'].token, 'new-a-token', '重新 GET 拿到 A 新 token');
+	assert.strictEqual(api.relaySnapshot().models['rotate-b'].token, 'b-token', '重新 GET 后 B 仍是自己的 token');
+
+	/* 普通保存会带上 GET 到的未改凭据：不能把它当成更新。 */
+	const endpointSave = await api.postRelayState({
+		channelKey: 'rotate-a', token: 'new-a-token', endpoint: 'https://relay.example/balance'
+	});
+	assert.strictEqual(endpointSave.ok, true, '未改凭据的普通保存成功');
+	assert.strictEqual(api.relaySnapshot().models['rotate-a'].token, 'new-a-token',
+		'未改 token 的普通保存不得使 A 的明文失效');
+	assert.strictEqual(api.relaySnapshot().models['rotate-b'].token, 'b-token',
+		'普通保存不得丢 B 的明文');
+
+	/* 只改 userId：A 的 token 与 B 的两项都保留。 */
+	const userSave = await api.postRelayState({
+		channelKey: 'rotate-a', token: 'new-a-token', userId: 'new-a-user'
+	});
+	assert.strictEqual(userSave.ok, true, '只改 userId 的保存成功');
+	assert.strictEqual(api.relaySnapshot().models['rotate-a'].token, 'new-a-token',
+		'只改 userId 时 A 的 token 保留');
+	assert.strictEqual(api.relaySnapshot().models['rotate-a'].userId, undefined,
+		'只改 userId 时 A 的旧 userId 失效');
+	assert.strictEqual(api.relaySnapshot().models['rotate-b'].token, 'b-token', '只改 userId 时 B token 保留');
+	assert.strictEqual(api.relaySnapshot().models['rotate-b'].userId, 'b-user', '只改 userId 时 B userId 保留');
+	await api.refreshRelayState();
+	assert.strictEqual(api.relaySnapshot().models['rotate-a'].userId, 'new-a-user', '重新 GET 拿到 A 新 userId');
+
+	/* 失败路径：只清真正变更的那一项，另一项与 B 都保留。 */
+	postOutcome = 'fail';
+	const failed = await api.postRelayState({ channelKey: 'rotate-a', token: 'failed-token' });
+	assert.strictEqual(failed.ok, false, 'POST 失败');
+	assert.strictEqual(api.relaySnapshot().models['rotate-a'].token, '',
+		'失败时只清变更的 token');
+	assert.strictEqual(api.relaySnapshot().models['rotate-a'].userId, 'new-a-user',
+		'失败时未变的 userId 保留');
+	assert.strictEqual(api.relaySnapshot().models['rotate-b'].token, 'b-token', '失败时 B token 保留');
+	await api.refreshRelayState();
+	postOutcome = 'fail';
+	const failedUser = await api.postRelayState({ channelKey: 'rotate-a', userId: 'failed-user' });
+	assert.strictEqual(failedUser.ok, false, '只改 userId 的 POST 失败');
+	assert.strictEqual(api.relaySnapshot().models['rotate-a'].token, 'new-a-token',
+		'失败时未变的 token 保留');
+	assert.strictEqual(api.relaySnapshot().models['rotate-a'].userId, '',
+		'失败时只清变更的 userId');
+	assert.strictEqual(api.relaySnapshot().models['rotate-b'].token, 'b-token', '失败时 B 仍不受影响');
+	console.log('      只失效真正变更的字段；同平台另一字段与其他平台明文保留；普通保存不误判');
 }
 
 /* ====================================================================
@@ -1365,7 +1495,13 @@ console.log('\n===== ③-2 平台名 123/英文/符号都能添加；点别处�
    ==================================================================== */
 console.log('\n===== ③-2b 平台显示顺序（纯数字名 35326 排最后） =====');
 {
-	const inst = loadClient();
+	const inst = loadClient((url, init) => {
+		/* 删除平台现在先等宿主 remove 成功；这里给「平台区块测试」一个成功宿主。 */
+		if (String(url).indexOf('/api/relay-balance-config') !== -1 && init !== undefined && init.method === 'POST') {
+			return Promise.resolve({ json: () => Promise.resolve({ ok: true, channels: [] }) });
+		}
+		return Promise.resolve({ json: () => Promise.resolve({ ok: false, reason: 'test' }) });
+	});
 	const api = inst.api;
 	const t = translator(api);
 	api.setConfig({ models: CNY_BASE, modelOrder: ['deepseek-flash'], priceConfigured: true, relayPlatforms: {} });
@@ -1396,12 +1532,14 @@ console.log('\n===== ③-2b 平台显示顺序（纯数字名 35326 排最后）
 	findAll(platformRow('alpha'), (node) => hasClass(node, 'dsb-platform-head'))[0].props.onClick();
 	rerender();
 	buttonsByLabel(platformRow('alpha'), t('priceSave'))[0].props.onClick();
+	await settle();
 	rerender();
 	assert.deepStrictEqual(plain(api.snapshot().relayPlatformOrder), ['alpha', 'beta', '35326'],
 		'保存平台不改顺序');
 
 	/* 删除中间平台 → 数组同步移除；重加同名平台 → 回到末尾 */
 	buttonsByLabel(platformRow('beta'), t('priceRemove'))[0].props.onClick();
+	await settle();
 	rerender();
 	assert.ok(platformRow('beta') === undefined, '删除平台后行消失');
 	assert.deepStrictEqual(plain(api.snapshot().relayPlatformOrder), ['alpha', '35326'],

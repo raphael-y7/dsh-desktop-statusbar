@@ -94,6 +94,20 @@ async function boot(tag, stub) {
 	assert.strictEqual(JSON.parse((await c.hit('?current=2.0.9')).body).hasUpdate, true, 'rc 仍比 2.0.9 新');
 	console.log('预发布比较 OK: 2.0.9 < 2.1.0-rc.1 < 2.1.0');
 
+	/* 5b. 预发布号必须按数字比较：rc.2 > rc.1，不能把两个 rc 当成相等。 */
+	const rcLatest = await boot('rc-latest', { version: '3.1.0-rc.2' });
+	assert.strictEqual(JSON.parse((await rcLatest.hit('?current=3.1.0-rc.1')).body).hasUpdate, true,
+		'3.1.0-rc.2 > 3.1.0-rc.1（rc 数字段比较）');
+	assert.strictEqual(JSON.parse((await rcLatest.hit('?current=3.1.0-rc.2')).body).hasUpdate, false,
+		'3.1.0-rc.2 与自身相等');
+	const rcOlder = await boot('rc-older', { version: '3.1.0-rc.1' });
+	assert.strictEqual(JSON.parse((await rcOlder.hit('?current=3.1.0-rc.2')).body).hasUpdate, false,
+		'3.1.0-rc.1 < 3.1.0-rc.2');
+	const stableLatest = await boot('stable-latest', { version: '3.1.0' });
+	assert.strictEqual(JSON.parse((await stableLatest.hit('?current=3.1.0-rc.2')).body).hasUpdate, true,
+		'3.1.0 稳定版 > 3.1.0-rc.2');
+	console.log('rc 数字比较 OK: 3.1.0-rc.1 < 3.1.0-rc.2 < 3.1.0');
+
 	/* 6. 查不到就安静地不提示：网络挂了 / registry 回非 2xx，都给结构化失败 */
 	const d = await boot('d', { fail: true });
 	const offline = JSON.parse((await d.hit('?current=2.0.2')).body);

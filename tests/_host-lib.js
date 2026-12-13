@@ -16,6 +16,8 @@
  */
 const fs = require('fs');
 const path = require('path');
+const assert = require('node:assert/strict');
+const { pathToFileURL } = require('node:url');
 
 const LIB = path.join(__dirname, '..', 'lib');
 
@@ -47,4 +49,105 @@ function cleanup(dir) {
 	fs.rmSync(dir, { recursive: true, force: true });
 }
 
-module.exports = { prepare: prepare, loadHost: loadHost, cleanup: cleanup };
+/**
+ * 加载真实 host（lib/index.js），捕获并返回它注册的 API handler。
+ *
+ * 台账类测试原先各自复制了一份 `hit` + `loadHost`（三个文件逐字重复）。抽到这里
+ * 共用，避免改动一处漏掉另一处；行为与原来完全一致：
+ *   · `DSH_HOME` 指向临时目录；
+ *   · 关掉 setInterval（假 ctx 不会跑 cleanup，定时器会吊住进程）；
+ *   · 加载期间把 fetch 换成固定 503，避免测试意外出网；
+ *   · 不同 tag = 不同模块实例（模块级缓存重来）。
+ *
+ * @param {string} indexPath 真实 lib/index.js 的绝对路径
+ * @param {string} home 临时 DSH_HOME
+ * @param {string} tag 模块实例 tag（缓存键）
+ * @param {object} [options]
+ * @param {string} [options.api] 要捕获的路由前缀（默认 /dsh-desktop-statusbar/api）
+ * @param {number} [options.formulaVersion] 传入则临时设置 DSH_STATUS_FORMULA_VERSION（undefined 表示删除）
+ * @returns {Promise<Function>} API handler
+ */
+async function loadApi(indexPath, home, tag, options) {
+	const opts = options || {};
+	process.env.DSH_HOME = home;
+	const hasFormula = Object.prototype.hasOwnProperty.call(opts, 'formulaVersion');
+	const previousFormula = process.env.DSH_STATUS_FORMULA_VERSION;
+	if (hasFormula) {
+		if (opts.formulaVersion === undefined) delete process.env.DSH_STATUS_FORMULA_VERSION;
+		else process.env.DSH_STATUS_FORMULA_VERSION = String(opts.formulaVersion);
+	}
+	globalThis.setInterval = () => 0;
+	let mod;
+	try {
+		mod = await import(pathToFileURL(indexPath).href + '?host-api=' + encodeURIComponent(tag));
+	} finally {
+		if (hasFormula) {
+			if (previousFormula === undefined) delete process.env.DSH_STATUS_FORMULA_VERSION;
+			else process.env.DSH_STATUS_FORMULA_VERSION = previousFormula;
+		}
+	}
+	const API = opts.api || '/dsh-desktop-statusbar/api';
+	let handler = null;
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = async () => new Response(null, { status: 503 });
+	try {
+		mod.apply({
+			logger: { info() {}, warn() {}, error() {} },
+			effect: (fn) => fn(),
+			sessionProjections: { register: () => () => {} },
+			webServer: {
+				register: (route) => {
+					if (route.path === API) handler = route.handler;
+					return () => {};
+				},
+			},
+			credentials: {
+				resolve: async () => null,
+				set: async () => {},
+				unset: async () => {},
+			},
+			get: () => undefined,
+		});
+	} finally {
+		globalThis.fetch = realFetch;
+	}
+	assert.equal(typeof handler, 'function', 'Host API route captured through mod.apply');
+	return handler;
+}
+
+/**
+ * 调一次 host API handler（模拟 http 请求），返回 { status, body }。
+ * 与三个台账测试原先各自的实现一致：GET 默认、可选 body、JSON 解析响应。
+ */
+function hit(handler, pathname, options) {
+	const opts = options || {};
+	return new Promise((resolve, reject) => {
+		const listeners = {};
+		const req = {
+			url: pathname,
+			method: opts.method || 'GET',
+			headers: { host: '127.0.0.1:19387' },
+			socket: { remoteAddress: '127.0.0.1' },
+			on(name, fn) {
+				listeners[name] = (listeners[name] || []).concat(fn);
+				return req;
+			},
+			destroy() {},
+		};
+		let status = null;
+		let text = null;
+		const res = {
+			writeHead(code) { status = code; },
+			end(body) { text = body; },
+		};
+		Promise.resolve(handler(req, res)).then(() => {
+			resolve({ status: status, body: text === null ? null : JSON.parse(text) });
+		}, reject);
+		if (opts.body !== undefined) {
+			for (const fn of listeners.data || []) fn(opts.body);
+		}
+		for (const fn of listeners.end || []) fn();
+	});
+}
+
+module.exports = { prepare: prepare, loadHost: loadHost, cleanup: cleanup, loadApi: loadApi, hit: hit };

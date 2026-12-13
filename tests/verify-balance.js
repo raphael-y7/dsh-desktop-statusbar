@@ -700,14 +700,15 @@ process.env.DSH_HOME = HOME;
 		}
 	});
 	assert.ok(relayHandler !== null, 'relay config prefix route registered');
-	const relayCall = async (method, route, body, origin) => {
+	const relayCall = async (method, route, body, origin, options) => {
+		const opts = options === undefined || options === null ? {} : options;
 		const listeners = {};
 		const req = {
 			url: route,
 			method,
-			headers: { host: '127.0.0.1:19387' },
+			headers: { host: opts.host === undefined ? '127.0.0.1:19387' : opts.host },
 			/* 3.0.5 起 relay 配置 GET 会校验 TCP 对端必须是回环；本测试是假 req，补一个本机 socket。 */
-			socket: { remoteAddress: '127.0.0.1' },
+			socket: { remoteAddress: opts.remoteAddress === undefined ? '127.0.0.1' : opts.remoteAddress },
 			on: (type, fn) => {
 				if (listeners[type] === undefined) listeners[type] = [];
 				listeners[type].push(fn);
@@ -716,6 +717,7 @@ process.env.DSH_HOME = HOME;
 			destroy: () => {}
 		};
 		if (origin !== undefined) req.headers.origin = origin;
+		if (opts.fetchSite !== undefined) req.headers['sec-fetch-site'] = opts.fetchSite;
 		let result = null;
 		const res = {
 			headersSent: false,
@@ -744,6 +746,15 @@ process.env.DSH_HOME = HOME;
 	assert.strictEqual(relayCreate.status, 200, 'real relay POST creates ordinary channel');
 	assert.strictEqual(relaySetCalls.length, 1, 'POST stores per-channel credential through Service.set');
 	assert.ok(relaySetCalls[0][1].length > 0, 'credential payload is non-empty');
+	/* POST 保存的响应必须脱敏：明文只允许由本机同源 GET 回传（技能 §7 的复制例外）。 */
+	assert.strictEqual(relayCreate.body.channels[0].tokenConfigured, true, 'POST response still reports token configured');
+	assert.strictEqual(relayCreate.body.channels[0].userIdConfigured, true, 'POST response still reports userId configured');
+	assert.strictEqual('token' in relayCreate.body.channels[0], false, 'POST response does not echo token plaintext');
+	assert.strictEqual('userId' in relayCreate.body.channels[0], false, 'POST response does not echo userId plaintext');
+	assert.strictEqual(JSON.stringify(relayCreate.body).includes('relay-token-sentinel'), false,
+		'POST response does not leak channel token');
+	assert.strictEqual(JSON.stringify(relayCreate.body).includes('relay-user-sentinel'), false,
+		'POST response does not leak channel userId');
 	const relayInitialGet = await relayCall('GET', relayPath);
 	assert.strictEqual(relayInitialGet.status, 200, 'real relay GET returns configured channel');
 	assert.strictEqual(relayInitialGet.body.channels[0].tokenConfigured, true, 'GET reports token configured');
@@ -816,6 +827,16 @@ process.env.DSH_HOME = HOME;
 	assert.strictEqual(cliOriginless.status, 200, 'POST without Origin remains available to CLI clients');
 	const cliRemove = await relayCall('POST', relayPath, { remove: true, channelKey: 'originless-cli' }, undefined);
 	assert.strictEqual(cliRemove.status, 200, 'Originless CLI can remove its test channel');
+	/* POST 与 GET 共用本机来源校验：非回环对端 / 非本机 Host / 跨站标记都不能保存。 */
+	const setCountBeforeLocalChecks = relaySetCalls.length;
+	const remoteWrite = await relayCall('POST', relayPath, originChannel('remote-peer'), undefined, { remoteAddress: '10.0.0.7' });
+	assert.strictEqual(remoteWrite.status, 403, 'non-loopback remote cannot POST relay config');
+	const evilHostWrite = await relayCall('POST', relayPath, originChannel('evil-host'), undefined, { host: 'evil.example:19387' });
+	assert.strictEqual(evilHostWrite.status, 403, 'non-local Host cannot POST relay config');
+	const crossSiteWrite = await relayCall('POST', relayPath, originChannel('cross-site'), undefined, { fetchSite: 'cross-site' });
+	assert.strictEqual(crossSiteWrite.status, 403, 'sec-fetch-site=cross-site cannot POST relay config');
+	assert.strictEqual(relaySetCalls.length, setCountBeforeLocalChecks, 'rejected local-source POSTs do not call credentials.set');
+	assert.strictEqual(relayStored.size, 0, 'rejected local-source POSTs leave no credential envelope');
 	trustedOrigin = 'invalid-listener-origin';
 	const invalidListenerOrigin = await relayCall('POST', relayPath, originChannel('invalid-listener'), 'http://127.0.0.1:19387');
 	assert.strictEqual(invalidListenerOrigin.status, 403, 'invalid trusted listener origin fails closed');
@@ -831,6 +852,10 @@ process.env.DSH_HOME = HOME;
 		});
 		const keeperCreate = await relayCall('POST', relayPath, keeper, undefined);
 		assert.strictEqual(keeperCreate.status, 200, '前置：第二个平台创建成功');
+		assert.strictEqual(JSON.stringify(keeperCreate.body).includes('relay-token-sentinel'), false,
+			'POST 保存第二个平台时不得回显第一个平台的明文 token');
+		assert.strictEqual(JSON.stringify(keeperCreate.body).includes('keeper-token-sentinel'), false,
+			'POST 保存第二个平台时不得回显自己的明文 token');
 		const refKeep = relaySetCalls[relaySetCalls.length - 1][0];
 		assert.strictEqual(relayStored.has(ref), false, '前置：被删平台的 credential ref 已不存在');
 		assert.strictEqual(relayStored.has(refKeep), true, '前置：第二平台凭据已存');
@@ -859,6 +884,57 @@ process.env.DSH_HOME = HOME;
 		assert.strictEqual(rmKeeper.status, 200, '清理：删除第二平台');
 		assert.strictEqual(relayStored.size, 0, '清理后 credential Map 清空');
 		console.log('= 删除后同名重建：token/userId/header 不残留，其他平台凭据保留');
+	}
+
+	/* ===== ③-7 删除失败回滚：写盘失败 / unset 失败都不能只删掉其中一份 ===== */
+	{
+		const rollback = Object.assign({}, ordinaryRelay, {
+			channelKey: 'delete-rollback',
+			token: 'rollback-token-sentinel',
+			userId: 'rollback-user-sentinel'
+		});
+		const created = await relayCall('POST', relayPath, rollback, undefined);
+		assert.strictEqual(created.status, 200, '前置：回滚测试平台创建成功');
+		const rollbackRef = relaySetCalls[relaySetCalls.length - 1][0];
+		assert.strictEqual(relayStored.has(rollbackRef), true, '前置：回滚测试凭据已存');
+
+		if (process.platform === 'win32') {
+			/* 配置写盘失败：先写配置再删 key，旧档案与 key 都必须还在。 */
+			fs.chmodSync(relayConfigFile, 0o444);
+			let writeFailed = null;
+			try {
+				writeFailed = await relayCall('POST', relayPath, { remove: true, channelKey: 'delete-rollback' }, undefined);
+			} finally {
+				fs.chmodSync(relayConfigFile, 0o666);
+			}
+			assert.strictEqual(writeFailed.status, 500, '写盘失败 → 500');
+			assert.strictEqual(relayStored.has(rollbackRef), true, '写盘失败后凭据仍在');
+			const afterWriteFail = await relayCall('GET', relayPath);
+			assert.ok(afterWriteFail.body.channels.some((one) => one.channelKey === 'delete-rollback'),
+				'写盘失败后旧档案仍在');
+		}
+
+		/* unset 失败：配置已先写成功，必须回滚旧档案，凭据仍在。 */
+		const originalUnset = relayCredentials.unset;
+		let unsetCalls = 0;
+		relayCredentials.unset = async () => { unsetCalls += 1; throw new Error('unset-down'); };
+		let unsetFailed = null;
+		try {
+			unsetFailed = await relayCall('POST', relayPath, { remove: true, channelKey: 'delete-rollback' }, undefined);
+		} finally {
+			relayCredentials.unset = originalUnset;
+		}
+		assert.strictEqual(unsetFailed.status, 500, 'unset 失败 → 500');
+		assert.strictEqual(unsetCalls, 1, '确实调用了 unset');
+		assert.strictEqual(relayStored.has(rollbackRef), true, 'unset 失败后凭据仍在');
+		const afterUnsetFail = await relayCall('GET', relayPath);
+		assert.ok(afterUnsetFail.body.channels.some((one) => one.channelKey === 'delete-rollback'),
+			'unset 失败后旧档案已回滚');
+
+		const cleaned = await relayCall('POST', relayPath, { remove: true, channelKey: 'delete-rollback' }, undefined);
+		assert.strictEqual(cleaned.status, 200, '恢复后删除成功');
+		assert.strictEqual(relayStored.has(rollbackRef), false, '删除成功后凭据清掉');
+		console.log('= 删除回滚：写盘失败/unset 失败都保留旧档案与凭据');
 	}
 
 	/* 空白地址保存（endpoint 保持空、token/userId 不丢、只填部分字段也保存）是协议级用例，

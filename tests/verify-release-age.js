@@ -99,6 +99,13 @@ const { tmpdir } = require('os');
 		'别的插件的多版本规则必须原样保留（不裁剪、不加引号）\n' + trimmed.text);
 	console.log('版本不累积：' + trimLines[0].trim() + '（别人的规则原样）');
 
+	/* 预发布版本也必须按数字顺序保留上一版：即使历史配置里 rc.2 写在 rc.1 前面，
+	   更新到 rc.3 时应保留 rc.2，而不是被同号的 rc.1 顶掉。 */
+	const preTrim = keepRecentVersions(['3.1.0-rc.2', '3.1.0-rc.1', '3.0.0'], '3.1.0-rc.3', 2);
+	assert.deepStrictEqual(preTrim, ['3.1.0-rc.2', '3.1.0-rc.3'],
+		'预发布版本按数字排序，rc.2 是 rc.3 的上一版：' + JSON.stringify(preTrim));
+	console.log('预发布版本裁剪：' + JSON.stringify(preTrim));
+
 	/* ------------------------------------------------- 反复升级也不膨胀 */
 	let rolling = one;
 	['2.2.0', '2.3.0', '2.4.0', '2.5.0'].forEach((version) => {
@@ -280,6 +287,21 @@ const { tmpdir } = require('os');
 		}
 		console.log('落盘：写入 / 幂等 / 拒绝非法版本 / 缺文件不抛错 / 拒绝重复键文件 全部正确');
 
+		/* P2 落盘：键下面是 mapping 时，ensure 必须拒绝且一个字节都不写。 */
+		const mappingDir = mkdtempSync(join(tmpdir(), 'dsb-age-mapping-'));
+		try {
+			const mappingSource = 'minimumReleaseAgeExclude:\n  foo: 1.0.0\n';
+			writeFileSync(join(mappingDir, 'pnpm-workspace.yaml'), mappingSource, 'utf8');
+			const mappingWrite = ensureReleaseAgeExclude(mappingDir, '2.2.0');
+			assert.strictEqual(mappingWrite.ok, false, '落盘路径拒绝非列表块');
+			assert.strictEqual(mappingWrite.reason, 'unsupported-block', '落盘路径给出 unsupported-block');
+			assert.strictEqual(mappingWrite.changed, false, '落盘路径不得声称有改动');
+			assert.strictEqual(readFileSync(join(mappingDir, 'pnpm-workspace.yaml'), 'utf8'), mappingSource,
+				'非列表块必须逐字节保留');
+		} finally {
+			rmSync(mappingDir, { recursive: true, force: true });
+		}
+
 		/* ---------------------------------------------------------------- 不产生重复键
 		   这个键不只有「独占一行 + 下面挂列表」一种写法：pnpm 生态里 flow 风格
 		   （`minimumReleaseAgeExclude: ["a@1.0.0"]`）、行尾注释、空数组同样常见。
@@ -377,6 +399,109 @@ const { tmpdir } = require('os');
 			}
 		}
 		console.log('BOM / 跨行 flow / 引号标量：都只写一个键、覆盖目标、幂等、不丢原条目');
+
+		/* ------------------------------------------- flow 作用域包 / 引号顶层键（实测缺陷）
+		   两条独立复现：
+		     · 合法 flow 数组 `["@scope/pkg@1.0.0"]` 被去引号重排成块风格后，
+		       裸 `@` 开头的行不是合法 YAML —— 整个 pnpm-workspace.yaml 解析失败。
+		     · 顶层键写成 `"minimumReleaseAgeExclude":`（YAML 合法）时，旧定位只认裸键，
+		       会以为没有这个键再追加一个同名键 —— `duplicated mapping key`。
+		   修法：flow 里的每一项原文（含引号）原样保留；引号键识别为同一个键并沿用原写法；
+		   解析不可靠（flow 内有注释、括号/引号不配对等）时一个字节都不改。 */
+		const countAllKeys = (text) => {
+			let count = 0;
+			for (const line of text.split('\n')) {
+				const clean = line.replace(/^\uFEFF/, '').trimStart();
+				if (/^(?:minimumReleaseAgeExclude|'minimumReleaseAgeExclude'|"minimumReleaseAgeExclude")[ \t]*:/.test(clean)) count += 1;
+			}
+			return count;
+		};
+
+		const scopedFlowSource = 'minimumReleaseAgeExclude: ["@scope/pkg@1.0.0", "@other/lib@2.0.0"]\n';
+		const scopedFlow = mergeExcludeIntoYaml(scopedFlowSource, 'dsh-desktop-statusbar', '2.1.2');
+		assert.strictEqual(scopedFlow.ok, true, 'flow 作用域包：合并成功');
+		assert.strictEqual(countAllKeys(scopedFlow.text), 1, 'flow 作用域包：只有一个键');
+		assert.ok(scopedFlow.text.includes('"@scope/pkg@1.0.0"'), 'flow 作用域包：@scope 的引号必须保留\n' + scopedFlow.text);
+		assert.ok(scopedFlow.text.includes('"@other/lib@2.0.0"'), 'flow 作用域包：其它作用域条目引号也保留');
+		assert.ok(!/^[ \t]*-[ \t]+@/m.test(scopedFlow.text), 'flow 作用域包：绝不能写出裸 @ 开头的非法标量');
+
+		for (const quotedKey of ['"minimumReleaseAgeExclude"', "'minimumReleaseAgeExclude'"]) {
+			const quotedSource = quotedKey + ':\n  - other@0.4.4\n';
+			const quotedOut = mergeExcludeIntoYaml(quotedSource, 'dsh-desktop-statusbar', '2.1.2');
+			assert.strictEqual(quotedOut.ok, true, quotedKey + '：合并成功');
+			assert.strictEqual(countAllKeys(quotedOut.text), 1, quotedKey + '：只能有一个同名键\n' + quotedOut.text);
+			assert.ok(quotedOut.text.startsWith(quotedKey + ':'), quotedKey + '：沿用原来的引号键写法，不改成第二个键');
+			assert.ok(quotedOut.text.includes('other@0.4.4'), quotedKey + '：原有条目保留');
+			const quotedAgain = mergeExcludeIntoYaml(quotedOut.text, 'dsh-desktop-statusbar', '2.1.2');
+			assert.strictEqual(quotedAgain.changed, false, quotedKey + '：第二次调用幂等');
+		}
+
+		const mixedKeys = '"minimumReleaseAgeExclude":\n  - a@1.0.0\nminimumReleaseAgeExclude:\n  - b@2.0.0\n';
+		const mixedKeysOut = mergeExcludeIntoYaml(mixedKeys, 'dsh-desktop-statusbar', '2.1.2');
+		assert.strictEqual(mixedKeysOut.ok, false, '引号键与裸键同时存在（已重复）必须拒绝写入');
+		assert.strictEqual(mixedKeysOut.reason, 'duplicate-key', '给出 duplicate-key');
+		assert.strictEqual(mixedKeysOut.text, mixedKeys, '拒绝时正文逐字节不变');
+
+		const bomDuplicated = '\uFEFFminimumReleaseAgeExclude:\n  - a@1.0.0\n"minimumReleaseAgeExclude":\n  - b@2.0.0\n';
+		const bomOut = mergeExcludeIntoYaml(bomDuplicated, 'dsh-desktop-statusbar', '2.1.2');
+		assert.strictEqual(bomOut.ok, false, 'BOM 首行 + 引号重复键也必须被识别为 duplicate-key');
+		assert.strictEqual(bomOut.reason, 'duplicate-key', 'BOM 场景给 duplicate-key');
+		assert.strictEqual(bomOut.text, bomDuplicated, 'BOM 场景拒绝时正文不变');
+
+		const alreadyScopedFlow = 'minimumReleaseAgeExclude: ["@scope/pkg@1.0.0", "dsh-desktop-statusbar@2.1.2"]\n';
+		const alreadyScoped = mergeExcludeIntoYaml(alreadyScopedFlow, 'dsh-desktop-statusbar', '2.1.2');
+		assert.strictEqual(alreadyScoped.changed, false, 'flow 写法已包含目标版本时不该重写');
+		assert.strictEqual(alreadyScoped.text, alreadyScopedFlow, '不重写时原文逐字节保留（包括引号）');
+
+		const commentedFlow = 'minimumReleaseAgeExclude: ["other@0.4.4", # 说明\n  "x@1.0.0"]\n';
+		const commentedOut = mergeExcludeIntoYaml(commentedFlow, 'dsh-desktop-statusbar', '2.1.2');
+		assert.strictEqual(commentedOut.ok, false, 'flow 内含注释无法可靠重排时必须安全跳过');
+		assert.strictEqual(commentedOut.reason, 'unsupported-inline', '给出 unsupported-inline');
+		assert.strictEqual(commentedOut.text, commentedFlow, '安全跳过时正文逐字节不变');
+
+		const malformedKey = 'minimumReleaseAgeExclude:foo\n';
+		const malformedOut = mergeExcludeIntoYaml(malformedKey, 'dsh-desktop-statusbar', '2.1.2');
+		assert.strictEqual(malformedOut.ok, false, '键形态无法识别时必须安全跳过');
+		assert.strictEqual(malformedOut.reason, 'unsupported-key', '给出 unsupported-key');
+		assert.strictEqual(malformedOut.text, malformedKey, '跳过时正文逐字节不变');
+
+		/* P2：键下面不是列表（mapping）时，绝不能把 mapping 和我们的序列混排。 */
+		const mappingBlock = 'minimumReleaseAgeExclude:\n  foo: 1.0.0\n';
+		const mappingOut = mergeExcludeIntoYaml(mappingBlock, 'dsh-desktop-statusbar', '2.1.2');
+		assert.strictEqual(mappingOut.ok, false, 'mapping 块必须拒绝编辑');
+		assert.strictEqual(mappingOut.reason, 'unsupported-block', '给出 unsupported-block');
+		assert.strictEqual(mappingOut.text, mappingBlock, '拒绝时正文逐字节不变');
+
+		const mappingBlank = 'minimumReleaseAgeExclude:\n\n  foo: 1.0.0\n';
+		const mappingBlankOut = mergeExcludeIntoYaml(mappingBlank, 'dsh-desktop-statusbar', '2.1.2');
+		assert.strictEqual(mappingBlankOut.ok, false, '空行后的 mapping 块也必须识别');
+		assert.strictEqual(mappingBlankOut.reason, 'unsupported-block', '空行场景给 unsupported-block');
+		assert.strictEqual(mappingBlankOut.text, mappingBlank, '空行场景正文不变');
+
+		const anchorKey = '&anchor minimumReleaseAgeExclude:\n  - a@1.0.0\n';
+		const anchorOut = mergeExcludeIntoYaml(anchorKey, 'dsh-desktop-statusbar', '2.1.2');
+		assert.strictEqual(anchorOut.ok, false, '带 anchor 属性的同名键必须安全跳过');
+		assert.strictEqual(anchorOut.reason, 'unsupported-key', 'anchor 键给 unsupported-key');
+		assert.strictEqual(anchorOut.text, anchorKey, 'anchor 键正文不变');
+
+		const keyTag = '!!str minimumReleaseAgeExclude:\n  - a@1.0.0\n';
+		const keyTagOut = mergeExcludeIntoYaml(keyTag, 'dsh-desktop-statusbar', '2.1.2');
+		assert.strictEqual(keyTagOut.ok, false, '带 tag 属性的同名键必须安全跳过');
+		assert.strictEqual(keyTagOut.reason, 'unsupported-key', 'tag 键给 unsupported-key');
+		assert.strictEqual(keyTagOut.text, keyTag, 'tag 键正文不变');
+
+		const scalarBool = 'minimumReleaseAgeExclude: true\n';
+		const scalarBoolOut = mergeExcludeIntoYaml(scalarBool, 'dsh-desktop-statusbar', '2.1.2');
+		assert.strictEqual(scalarBoolOut.ok, false, '布尔标量不是选择器，必须安全跳过');
+		assert.strictEqual(scalarBoolOut.reason, 'unsupported-inline', '布尔标量给 unsupported-inline');
+		assert.strictEqual(scalarBoolOut.text, scalarBool, '布尔标量正文不变');
+
+		const documentMarker = 'minimumReleaseAgeExclude:\n---\n';
+		const documentOut = mergeExcludeIntoYaml(documentMarker, 'dsh-desktop-statusbar', '2.1.2');
+		assert.strictEqual(documentOut.ok, false, '文档分隔符不是列表项，必须安全跳过');
+		assert.strictEqual(documentOut.reason, 'unsupported-block', '文档分隔符给 unsupported-block');
+		assert.strictEqual(documentOut.text, documentMarker, '文档分隔符正文不变');
+		console.log('flow 作用域包 / 引号顶层键：合法引号保留、重复键拒绝、不可靠输入安全跳过');
 
 		/* findProfileDir 能从一个嵌套位置向上找到 profile */
 		const { mkdirSync } = require('fs');

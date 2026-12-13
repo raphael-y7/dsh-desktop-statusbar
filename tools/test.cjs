@@ -55,80 +55,44 @@ console.log('');
  * 两边不一致（忘了同步）时这里直接判失败，避免"测试全绿但界面上没变化"。
  * 插件目录由 tools/plugin-dir.cjs 自动定位（换机器/换用户名都不必改代码）。
  *
- * 检查范围 = lib/ 下**全部文件**（含 vendor/** 逐文件比较）+ package.json + locale/*.json：
- * index.js 依赖 ./vendor/zod/index.js，vendor 漏同步时测试全绿但插件启动就崩；
- * package.json / locale 漏同步时版本与界面文案会与项目漂移。
- *
- * 三个修正（原有实现的问题）：
- *   ① 报的是**项目**目录的文件数，文案却写"插件目录已同步" —— 数字对不上实际；
- *      现在报两边各自的数量。
- *   ② 只检查「项目有、插件目录没有」，反向漏了：插件目录多出一个源文件不会被发现。
- *      现在两个方向都比。
- *   ③ 原先不一致时直接 `process.exit(1)`，**在打印测试汇总之前就退出了** ——
- *      于是"同步问题"会把"测试结果"整个吞掉，看到的只是最后那行退出码。
- *      现在记为失败并继续往下打印汇总。
+ * 检查逻辑抽在 tools/consistency.cjs，便于专用测试用临时假目录验证（不必跑全量）。
+ * 显式 source-only 模式（`--source-only` 或 DSH_STATUS_SOURCE_ONLY=1）跳过"已装插件"
+ * 检查：根集成前插件可能还没安装/同步，此时只跑源码测试。
  */
 const PROJECT_ROOT = path.join(__dirname, '..');
-const PROJECT_LIB = path.join(PROJECT_ROOT, 'lib');
+const consistency = require('./consistency.cjs');
 
-/** 递归列出 root 下的全部文件（相对路径，统一用 / 分隔，顺序稳定）。 */
-function listFiles(root, prefix = '') {
-	const out = [];
-	const entries = fs.readdirSync(root, { withFileTypes: true })
-		.sort((a, b) => a.name.localeCompare(b.name));
-	for (const entry of entries) {
-		const rel = prefix === '' ? entry.name : prefix + '/' + entry.name;
-		if (entry.isDirectory()) out.push(...listFiles(path.join(root, entry.name), rel));
-		else if (entry.isFile()) out.push(rel);
-	}
-	return out;
-}
-
-/** 同步检查的元数据文件：package.json + locale/*.json（与 sync-to-plugin.cjs 一致）。 */
-function metaFiles(root) {
-	const out = ['package.json'];
-	const localeDir = path.join(root, 'locale');
-	if (fs.existsSync(localeDir)) {
-		listFiles(localeDir).forEach((name) => out.push('locale/' + name));
-	}
-	return out;
-}
-
-/** 一个插件根目录下参与一致性检查的全部文件（lib/** + 元数据）。 */
-function syncedFiles(root) {
-	const libDir = path.join(root, 'lib');
-	const out = fs.existsSync(libDir) ? listFiles(libDir).map((rel) => 'lib/' + rel) : [];
-	return out.concat(metaFiles(root));
-}
-
-const pluginRoot = require('./plugin-dir.cjs').pluginDir();
-if (pluginRoot === null) {
-	console.log('! 找不到已安装的插件目录，跳过一致性检查。');
-	console.log('  可用环境变量 DSH_STATUS_BAR_PLUGIN_DIR 指向它，或把 tools/ 放在插件目录里运行。');
+if (!consistency.shouldCheckInstalled(process.argv, process.env)) {
+	console.log('= 已跳过"已装插件"一致性检查（source-only 模式：只跑源码测试）。');
 } else {
-	const projectFiles = syncedFiles(PROJECT_ROOT);
-	const pluginFiles = syncedFiles(pluginRoot);
-
-	/* 两个方向都看：项目→插件（漏同步）、插件→项目（多出来的） */
-	const missingInPlugin = projectFiles.filter((rel) => !pluginFiles.includes(rel));
-	const extraInPlugin = pluginFiles.filter((rel) => !projectFiles.includes(rel));
-	const different = projectFiles.filter((rel) => {
-		if (!pluginFiles.includes(rel)) return false;
-		return !fs.readFileSync(path.join(PROJECT_ROOT, rel)).equals(fs.readFileSync(path.join(pluginRoot, rel)));
-	});
-
-	const issues = [];
-	if (missingInPlugin.length > 0) issues.push('插件目录缺：' + missingInPlugin.join(', '));
-	if (extraInPlugin.length > 0) issues.push('插件目录多出：' + extraInPlugin.join(', '));
-	if (different.length > 0) issues.push('内容不一致：' + different.join(', '));
-
-	if (issues.length > 0) {
+	let pluginRoot = null;
+	let lookupError = null;
+	try {
+		pluginRoot = require('./plugin-dir.cjs').pluginDir();
+	} catch (error) {
+		lookupError = error;
+	}
+	if (lookupError !== null) {
 		failed += 1;
-		console.log('× 两边文件不一致（lib + package.json + locale）—— ' + issues.join('；'));
-		console.log('  项目 → 插件：node tools/sync-to-plugin.cjs');
-		console.log('  插件 → 项目：node tools/sync-from-plugin.cjs');
+		console.log('× 定位已装插件目录失败：' + (lookupError !== null && lookupError !== undefined && lookupError.message ? lookupError.message : lookupError));
+		console.log('  可用 DSH_STATUS_BAR_PLUGIN_DIR 显式指定有效的插件目录；或加 --source-only 只跑源码测试。');
+	} else if (pluginRoot === null) {
+		console.log('! 找不到已安装的插件目录，跳过一致性检查。');
+		console.log('  可用环境变量 DSH_STATUS_BAR_PLUGIN_DIR 指向它，或把 tools/ 放在插件目录里运行。');
+		console.log('  根集成前可用 `node tools/test.cjs --source-only` 只跑源码测试。');
+	} else if (path.resolve(PROJECT_ROOT) === path.resolve(pluginRoot)) {
+		/* 源与目标相同（如在已装包内直接跑 tests，或 tools 位于插件目录）：没有可比的另一份，跳过。 */
+		console.log('= 项目与插件目录相同（同一目录），跳过一致性检查。');
 	} else {
-		console.log('= 插件目录已同步（项目 ' + projectFiles.length + ' 个文件 / 插件 ' + pluginFiles.length + ' 个，' + pluginRoot + '）');
+		const result = consistency.compare(PROJECT_ROOT, pluginRoot);
+		if (result.issues.length > 0) {
+			failed += 1;
+			console.log('× 两边文件不一致（lib + package.json + locale）—— ' + result.issues.join('；'));
+			console.log('  项目 → 插件：node tools/sync-to-plugin.cjs');
+			console.log('  插件 → 项目：node tools/sync-from-plugin.cjs');
+		} else {
+			console.log('= 插件目录已同步（项目 ' + result.projectFiles.length + ' 个文件 / 插件 ' + result.pluginFiles.length + ' 个，' + pluginRoot + '）');
+		}
 	}
 }
 console.log(failed === 0 ? files.length + ' 个测试全部通过' : failed + ' 项失败（含测试与同步检查）');

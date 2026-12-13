@@ -651,8 +651,13 @@ const ledgerNumbersOf = (day) => ({
     const n = new Date(Date.now() + BIJ);
     return Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate() - daysAgo, hour - 8, 0, 0);
   };
-  /* 今年内的一天（落在重扫窗口里）与去年的一天（**在**窗口外） */
-  const TODAY_AT = bijStamp(1, 20);
+  /* 今天（今年/本月，避免元旦或跨月跑测试时把"今天"算成去年/上月）与去年的一天（**在**重扫窗口外）。
+     取 max(今天 00:00, now-1min)：任何时刻都是今天且已经发生，月末/年初也不会错格。 */
+  const TODAY_AT = (() => {
+    const n = new Date(Date.now() + BIJ);
+    const todayStart = Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate(), -8, 0, 0);
+    return Math.max(todayStart, Date.now() - 60 * 1000);
+  })();
   const TODAY_KEY = bijKey(TODAY_AT);
   const LAST_YEAR_AT = (() => {
     const n = new Date(Date.now() + BIJ);
@@ -698,7 +703,7 @@ const ledgerNumbersOf = (day) => ({
   assert.strictEqual(postedTwo.status, 200, '混币价格库上报成功');
 
   let mixed = await daily();
-  const dayMix = dayOf(mixed.body);
+  const dayMix = dayOn(mixed.body, TODAY_KEY);
   assert.ok(dayMix !== undefined, '混币日桶存在');
 
   /* 契约 I-1：v3→v4 迁移**不自动分桶、不自动重算** —— 旧账没有 costByCurrency 就保持空，

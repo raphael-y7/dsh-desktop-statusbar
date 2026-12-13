@@ -1180,7 +1180,19 @@ const zeroTokens = () => ({ input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
 	const fetchAt = clientSource.indexOf('SUBAGENT_URL + "?sessionId="');
 	assert.ok(fetchAt > 0, '找得到队友请求的拼装处');
 	const fetchSlice = clientSource.slice(Math.max(0, fetchAt - 1200), fetchAt + 600);
-	assert.ok(fetchSlice.indexOf('AbortSignal.timeout') >= 0, '超时用 AbortSignal.timeout（不自己挂 setTimeout）');
+	assert.ok(fetchSlice.indexOf('subagentTimeoutSignal(SUBAGENT_TIMEOUT_MS)') >= 0,
+		'超时走 subagentTimeoutSignal（内部 AbortSignal.timeout，不自己挂 setTimeout）');
+	assert.ok(clientSource.indexOf('typeof AbortSignal !== "function"') >= 0,
+		'AbortSignal 是构造器（function），不能按普通对象判');
+	/* 换会话隔离：上一会话的队友分层（圆环颜色 / 时钟档）与 host 起点必须一起清，
+	   不能等新会话第一次响应回来才消失。 */
+	const switchAt = clientSource.indexOf('if (switched === true) {');
+	assert.ok(switchAt >= 0, '找得到换会话分支');
+	const switchSlice = clientSource.slice(switchAt, switchAt + 360);
+	assert.ok(switchSlice.indexOf('setSubagentState(SUBAGENT_STATE_EMPTY)') >= 0, '换会话清队友两段取值');
+	assert.ok(switchSlice.indexOf('setSubagentTiers(SUBAGENT_TIERS_EMPTY)') >= 0, '换会话清队友分层（圆环不沿用上个会话的颜色）');
+	assert.ok(switchSlice.indexOf('hostTurnStartRef.current = { sessionId: null, turnKey: null, value: null }') >= 0,
+		'换会话清 host 推的本轮起点');
 	assert.strictEqual(fetchSlice.indexOf('setTimeout('), -1, '队友请求路径里不许新增 setTimeout');
 	assert.strictEqual(fetchSlice.indexOf('setInterval('), -1, '队友请求路径里不许新增 setInterval');
 	assert.ok(fetchSlice.indexOf('since=') >= 0, '请求要带 since 参数');

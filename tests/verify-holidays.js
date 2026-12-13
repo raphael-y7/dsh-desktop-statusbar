@@ -50,6 +50,11 @@ const EXPECT = {
 	assert.deepStrictEqual(mod.parseHolidayNotice(html, 2026), ['2026-01-01', '2026-01-02'], 'HTML 正文解析');
 	assert.deepStrictEqual(mod.parseHolidayNotice('1月4日（周日）上班。', 2026), [], '上班句不算假期');
 	assert.deepStrictEqual(mod.parseHolidayNotice('', 2026), [], '空文本不报错');
+	/* 回归：分段（换行）不能被压成同一句。若先压掉所有空白，"放假"段与下一段
+	   "上班"会粘成含"上班"的一句而被整体丢弃，放假和上班被一起忽略。 */
+	const multiline = '一、元旦：1月1日（周四）至3日（周六）放假调休，共3天\n1月4日（周日）上班\n';
+	assert.deepStrictEqual(mod.parseHolidayNotice(multiline, 2026), ['2026-01-01', '2026-01-02'],
+		'换行分段：放假段仍解析、上班段不算假期（不能一起被忽略）');
 	console.log('= HTML 正文、调休上班句、空文本都处理正确');
 
 	/* ---------------------------------------------- 畸形 HTML 不能拖死主线程

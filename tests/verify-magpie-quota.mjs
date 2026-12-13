@@ -4,10 +4,11 @@
  * 覆盖两层：
  *   ① 纯解析（lib/balance-api.js 的 magpie* 函数）—— 用**生产同一份实现**跑，不另写旁路；
  *   ② 静态接线（lib/index.js / lib/client.js）—— 防止后续把 magpie 分支又改回横杠、或漏传 session；
- *   ③ 实时联调（本机 127.0.0.1:3425 可用时）—— 直接打网关，确认 group/deepseek-flash
- *      解析出的不再是"DEEPSEEK_API_KEY 的 ¥75.87"，而是 workbuddy 的剩余积分。
+ *   ③ 实时联调（**默认离线**，需显式开启）—— 只有设置 `MAGPIE_LIVE=1` 时才直连本机
+ *      127.0.0.1:3425 网关，确认 group/deepseek-flash 解析出的不再是
+ *      "DEEPSEEK_API_KEY 的 ¥75.87"，而是 workbuddy 的剩余积分。
  *
- * 用法：node tests/verify-magpie-quota.js（退出码 0 = 通过；网关没开时实时段自动跳过）
+ * 用法：node tests/verify-magpie-quota.mjs（退出码 0 = 通过；默认不联网，MAGPIE_LIVE=1 才联调）
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -854,8 +855,9 @@ check('index 存在 magpie 专用分支并读取 quotas', () => {
   assert.ok(indexText.includes("source: 'magpie-quotas'"))
 })
 
-/* ---------------------------------------------------------------- ④ 实时联调 */
+/* ---------------------------------------------------------------- ④ 实时联调（默认离线，需显式开启） */
 
+const LIVE = process.env.MAGPIE_LIVE === '1'
 const BASE = (process.env.MAGPIE_URL || process.env.MAGPIE_BASE_URL || 'http://127.0.0.1:3425').replace(/\/+$/, '')
 async function live() {
   let quotas, models
@@ -905,5 +907,6 @@ async function live() {
   passed += 1
 }
 
-await live()
+if (LIVE) await live()
+else console.log('  - 跳过实时联调：默认离线（需要时设 MAGPIE_LIVE=1 显式开启真实网关联调）')
 console.log('\nverify-magpie-quota: ' + passed + ' 项通过')

@@ -44,9 +44,10 @@ check('catalogPriceEntry：显示值折算成 CNY，base 保留官方 USD 原值
   assert.equal(entry.base.peak.input, 4)    /* 未折算的官方 USD 原值 */
 })
 
-check('normalizeModels：显示值折算成 CNY，base 保留官方 USD 原值', () => {
+check('normalizeModels：条目自带 USD 原样保留（不折 CNY），base 锚点为 USD 原值', () => {
   const out = normalizeModels({ m: USD_PRICE }, 'CNY')
-  assert.equal(out.m.currency, 'CNY')
+  assert.equal(out.m.currency, 'USD')   /* 条目币种不被默认币种改写 */
+  assert.equal(out.m.peak.input, 4)     /* 数值不按汇率折算 */
   assert.equal(out.m.base.currency, 'USD')
   assert.equal(out.m.base.peak.input, 4)
 })

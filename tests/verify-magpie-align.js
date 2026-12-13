@@ -8,8 +8,7 @@
  *
  * 覆盖：
  *   · 5 个 provider × 4 个 model × 3 个 tierName × 3 个 description = 180 例逐例相等；
- *   · M6-1 回归：先把 /v1/models service_tiers metadata 灌成 1.5x/2x，再断言非 priority 仍是 1
- *     （Host 不再回查 metadata，客户端本来就没有这条路径）；
+ *   · M6-1 回归：非 priority 一律是 1（Host 不再回查 /v1/models metadata，客户端本来就没有这条路径）；
  *   · M6-2 边界：provider 为空但模型 `remote-magpie/` 前缀、`foo-magpie` / `magpie-responses`
  *     等别名，两侧都按同一保留路由门判定；
  *   · 端到端单位费用：Host 真实 `tokenCost`（新 provider-aware 口径）与客户端真实 `costOf`
@@ -28,7 +27,7 @@ const ROOT = path.join(__dirname, '..');
 const CLIENT = path.join(ROOT, 'lib', 'client.js');
 const TMP = path.join(__dirname, '.dsh-test-home-magpie-align-lib');
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'dsb-magpie-align-'));
-const HOST_EXPORTS = ['magpieTierMultiplier', 'noteMagpieServiceTiers', 'tokenCost', 'magpieChannelMultiplier'];
+const HOST_EXPORTS = ['magpieTierMultiplier', 'tokenCost', 'magpieChannelMultiplier'];
 
 process.env.DSH_HOME = HOME;
 globalThis.setInterval = () => 0;
@@ -100,6 +99,8 @@ function flatPrice(input) {
 
 async function main() {
   const client = loadClientApi();
+  assert.equal(fs.readFileSync(path.join(ROOT, 'lib', 'index.js'), 'utf8').includes('magpieServiceTierMeta'), false,
+    '只写不读的 magpieServiceTierMeta 缓存及其采集应已删除');
   const hostSource = hostLib.prepare(TMP, HOST_EXPORTS);
   try {
     const host = await hostLib.loadHost(hostSource, 'magpie-align');
@@ -141,16 +142,7 @@ async function main() {
     assert.equal(host.magpieTierMultiplier('magpie', 'work/codex/gpt-6.2-sol', 'priority: 2x', 'standard'), 2,
       '显式 description Nx 仍优先');
 
-    /* ---- 2) M6-1 回归：metadata 里有 1.5x/2x，非 priority 两端仍必须是 1 ---- */
-    host.noteMagpieServiceTiers({
-      data: [
-        { id: 'work/codex/gpt-6.2-sol', service_tiers: [
-          { name: 'standard', description: '1.5x' },
-          { name: 'fast', description: '2x' },
-        ] },
-        { id: 'orbis/gpt-6.1-sol', service_tiers: [{ name: 'standard', description: '1.5x' }] },
-      ],
-    });
+    /* ---- 2) M6-1 回归：非 priority 两端必须是 1（不再回查 /v1/models metadata）---- */
     const metadataCases = [
       ['magpie', 'work/codex/gpt-6.2-sol', 'standard'],
       ['magpie', 'work/codex/gpt-6.2-sol', 'fast'],
@@ -163,7 +155,7 @@ async function main() {
       assert.equal(client.magpieServiceMultiplier(provider, model, null, tier), 1,
         'Client 非 priority 固定 1：' + label(provider, model, null, tier));
     }
-    console.log('M6-1 metadata regression: 4 例（standard/fast × 1.5x/2x metadata）Host=Client=1');
+    console.log('M6-1 non-priority regression: 4 例（standard/fast）Host=Client=1');
 
     /* ---- 3) M6-2 边界：只认 provider 前缀门，模型前缀不改变档位倍率 ---- */
     const boundaryCases = [

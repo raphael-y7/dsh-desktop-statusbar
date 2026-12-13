@@ -1349,7 +1349,7 @@ api.setConfig({ models: referenceModels, modelOrder: Object.keys(api.DEFAULT_PRI
 		}
 	};
 	store2.set(CONFIG_KEY, JSON.stringify({
-		version: 5, priceVersion: api.PRICE_VERSION, enabled: true, wrap: false,
+		version: 5, priceVersion: api.PRICE_VERSION, catalogResetVersion: 1, enabled: true, wrap: false,
 		segments: MESSY_SEGMENTS.slice(), hidden: ['counts'],
 		/* `currency` 只是"新增条目的默认币种"；官方顺序那个键**故意排在自建键后面**，验恢复默认会覆盖它 */
 		currency: 'USD', contextMeter: false,
@@ -1396,11 +1396,11 @@ api.setConfig({ models: referenceModels, modelOrder: Object.keys(api.DEFAULT_PRI
 			'前置：自建条目自带 currency（' + name + '）');
 	}
 	const officialBefore = JSON.parse(JSON.stringify(modelsInMemory['deepseek-flash']));
-	/* 3.0.4 起：USD 条目显示值折成 CNY，原始 USD 值保存在 base 锚点。 */
+	/* 条目自带 USD：读回保持 USD、数值原样；base 锚点是 USD 原值。 */
 	assert.strictEqual(officialBefore.base.peak.input, 99, '前置：官方 flash 的 USD 基准价仍是 99');
 	assert.strictEqual(officialBefore.base.currency, 'USD', '前置：base 锚点保留 USD');
-	assert.strictEqual(officialBefore.currency, 'CNY', '前置：官方 flash 显示值按 3.0.4 口径折成 CNY');
-	assert.strictEqual(officialBefore.peak.input, Math.round(99 * api2.REFERENCE_RATE * 100) / 100, '前置：显示值 = 99 USD 折 CNY');
+	assert.strictEqual(officialBefore.currency, 'USD', '前置：自带 USD 的条目读回仍是 USD');
+	assert.strictEqual(officialBefore.peak.input, 99, '前置：USD 条目数值不按汇率折算');
 	const hooks2 = makeHooks();
 	const resetBtn2 = (function find(node) {
 		let found = null;
@@ -1465,9 +1465,9 @@ api.setConfig({ models: referenceModels, modelOrder: Object.keys(api.DEFAULT_PRI
 			'自建条目的 base 锚点在恢复默认后正确（' + name + '）');
 	}
 	assert.strictEqual(afterReset.models['zero-model'].peak.cacheRead, 0, '自建条目明确填的 0 仍是 0');
-	/* 自建条目也是 USD：显示值折 CNY，原始值在 base（上面已逐字段比对）。 */
+	/* 自建条目也是 USD：读回保持 USD 原值（上面已逐字段比对）。 */
 	assert.deepStrictEqual(plain(afterReset.models['my-own-model'].peak),
-		{ input: 60.68, cacheRead: 6.74, cacheWrite: 0, output: 134.85 }, '自建条目 USD 显示值按 3.0.4 口径折成 CNY');
+		{ input: 9, cacheRead: 1, cacheWrite: 0, output: 20 }, '自建 USD 条目读回保持 USD 原值');
 	/* ③ 顺序：官方键（官方顺序）在前 + 自建键（原相对顺序）在后 */
 	assert.deepStrictEqual(plain(afterReset.modelOrder), officialKeys.concat(seededNames, customKeys),
 		'modelOrder = 官方键 + 官方目录其余模型（目录顺序）+ 自建键（原相对顺序）');
@@ -1941,14 +1941,21 @@ buttonByLabel(cardByName(priceTree, 'DeepSeek-V4-Pro'), '修改').props.onClick(
 priceTree = renderSettings();
 const proStored = savedModels()['deepseek-v4-pro'];
 const proTierKeys = proStored.tiered === false ? ['peak'] : ['offPeak', 'peak'];
+/* 输入框显示文本：两位小数以内固定两位，带更多小数位的完整显示
+   （固定两位会把 0.022 显示成 0.02、0.003708 显示成 0.00，打开再保存就洗掉了）。 */
+const shownText = (value) => {
+	const n = Number(value);
+	const fixed = n.toFixed(2);
+	return Number(fixed) === n ? fixed : String(n);
+};
 const proExpected = [];
 proTierKeys.forEach((tier) => ['cacheRead', 'input', 'output']
 	.forEach((field) => {
 		const value = proStored[tier][field];
-		proExpected.push(value === null || value === undefined ? '' : String(Math.round(Number(value) * 100) / 100));
+		proExpected.push(value === null || value === undefined ? '' : shownText(value));
 	}));
 assert.deepStrictEqual(numberValues(cardByName(priceTree, 'DeepSeek-V4-Pro')), proExpected,
-	'编辑已有条目按真实数值回填（' + proTierKeys.join('/') + '），实际 '
+	'编辑已有条目按真实数值回填、不截断小数位（' + proTierKeys.join('/') + '），实际 '
 	+ JSON.stringify(numberValues(cardByName(priceTree, 'DeepSeek-V4-Pro'))));
 console.log('价格库草稿：新增留空 / 全空保存保留条目 / 明确填 0 保留 / 已有回填真实数值');
 
@@ -2002,7 +2009,8 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 		'AA 顺序里的厂商集合必须与官方目录数据一致（不许漏也不许多）');
 	assert.deepStrictEqual(catalogPlain(api.MODEL_PRESENTATION), catalogExpected,
 		'内嵌目录必须与 docs/official-models.json 逐字段一致');
-	assert.strictEqual(OFFICIAL_NAMES.length, 29, '数据应为 29 条官方模型');
+	assert.strictEqual(OFFICIAL_NAMES.length, Object.keys(api.MODEL_PRESENTATION).length,
+		'数据条数应为 ' + Object.keys(api.MODEL_PRESENTATION).length + ' 条官方模型');
 
 	/* ② 隔离沙箱：模拟老用户（priceVersion 3）→ 加载时按 v4 播种；已有条目一律不动 */
 	const oldConfig = JSON.stringify({
@@ -2059,12 +2067,12 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 	}).__test;
 	const saved3 = () => JSON.parse(store3.get(CONFIG_KEY)).models;
 	assert.deepStrictEqual(catalogPlain(api3.snapshot().catalogOrder), AA_VENDOR_ORDER.concat(['__custom']),
-		'旧配置没有 catalogOrder → 默认补齐（10 厂商 + 自定义组末尾）');
+		'旧配置没有 catalogOrder → 默认补齐（' + AA_VENDOR_ORDER.length + ' 厂商 + 自定义组末尾）');
 	assert.deepStrictEqual(catalogPlain(api3.DEFAULT_CATALOG_ORDER), AA_VENDOR_ORDER.concat(['__custom']),
 		'DEFAULT_CATALOG_ORDER 应等于厂商顺序 + __custom');
 	const normalizedOrder = toHost(api3.normalizeCatalogOrder(['zhipu', 'unknown', 'zhipu', '__custom', 'deepseek']));
 	assert.deepStrictEqual(normalizedOrder.slice(0, 3), ['zhipu', '__custom', 'deepseek'], 'catalogOrder 迁移保留用户顺序');
-	assert.strictEqual(normalizedOrder.length, 11, 'catalogOrder 覆盖 10 厂商 + __custom');
+	assert.strictEqual(normalizedOrder.length, AA_VENDOR_ORDER.length + 1, 'catalogOrder 覆盖 ' + AA_VENDOR_ORDER.length + ' 厂商 + __custom');
 	assert.strictEqual(normalizedOrder.indexOf('unknown'), -1, 'catalogOrder 丢弃未知项');
 	assert.strictEqual(normalizedOrder.filter((id) => id === 'zhipu').length, 1, 'catalogOrder 去重');
 	const seeded = api3.snapshot().models;
@@ -2080,12 +2088,12 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 		base: { currency: 'CNY', peak: { input: 99, cacheRead: 0.04, cacheWrite: 0, output: 8 }, offPeak: { input: 1, cacheRead: 0.02, cacheWrite: 0, output: 4 } },
 	}, '用户改过的官方条目迁移时不许覆盖（含 feeMultiplier）');
 	assert.deepStrictEqual(catalogPlain(seeded['my-catalog-model']), {
-		/* 3.0.4 起 USD 条目显示值折 CNY，原始 USD 值进 base。 */
-		tiered: false, currency: 'CNY', feeMultiplier: 3,
-		peak: { input: 47.2, cacheRead: 4.72, cacheWrite: 0, output: 74.17 },
-		offPeak: { input: 23.6, cacheRead: 2.36, cacheWrite: 0, output: 37.08 },
+		/* 条目自带 USD：读回保持 USD、数值原样；base 锚点是 USD 原值。 */
+		tiered: false, currency: 'USD', feeMultiplier: 3,
+		peak: { input: 7, cacheRead: 0.7, cacheWrite: 0, output: 11 },
+		offPeak: { input: 3.5, cacheRead: 0.35, cacheWrite: 0, output: 5.5 },
 		base: { currency: 'USD', peak: { input: 7, cacheRead: 0.7, cacheWrite: 0, output: 11 }, offPeak: { input: 3.5, cacheRead: 0.35, cacheWrite: 0, output: 5.5 } },
-	}, '自建 USD 条目迁移后显示 CNY、原值进 base（含 feeMultiplier）');
+	}, '自建 USD 条目迁移后保持 USD 原值（含 feeMultiplier）');
 	assert.deepStrictEqual(catalogPlain(seeded['GLM-5.3']), {
 		tiered: false, currency: 'CNY',
 		peak: { input: 8, cacheRead: 2, cacheWrite: 0, output: 28 },
@@ -2164,11 +2172,11 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 		base: { currency: 'CNY', peak: { input: 99, cacheRead: 0.04, cacheWrite: 0, output: 8 }, offPeak: { input: 1, cacheRead: 0.02, cacheWrite: 0, output: 4 } },
 	}, 'v6 补播不动用户改过的官方条目（含 feeMultiplier）');
 	assert.deepStrictEqual(catalogPlain(backfilled['my-catalog-model']), {
-		tiered: false, currency: 'CNY', feeMultiplier: 3,
-		peak: { input: 47.2, cacheRead: 4.72, cacheWrite: 0, output: 74.17 },
-		offPeak: { input: 23.6, cacheRead: 2.36, cacheWrite: 0, output: 37.08 },
+		tiered: false, currency: 'USD', feeMultiplier: 3,
+		peak: { input: 7, cacheRead: 0.7, cacheWrite: 0, output: 11 },
+		offPeak: { input: 3.5, cacheRead: 0.35, cacheWrite: 0, output: 5.5 },
 		base: { currency: 'USD', peak: { input: 7, cacheRead: 0.7, cacheWrite: 0, output: 11 }, offPeak: { input: 3.5, cacheRead: 0.35, cacheWrite: 0, output: 5.5 } },
-	}, 'v6 补播不动自建条目的语义字段（USD 显示折 CNY、原值进 base）');
+	}, 'v6 补播不动自建条目的语义字段（USD 条目保持 USD 原值）');
 	assert.strictEqual(backfilled['GLM-5.2'], undefined, 'v6 补播不会把已下架的官方模型加回来');
 	assert.deepStrictEqual(Object.keys(backfilled).sort(), OFFICIAL_NAMES.concat(['my-catalog-model']).sort(),
 		'v6 补播只补当前官方目录缺失项：29 条官方 + 1 条自建');
@@ -2363,7 +2371,7 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 	assert.strictEqual(saved3()['GLM-5.3'], undefined, '删除后价格库里不再有该官方模型');
 	let nextTree = withHooks(hooks3, () => api3.SettingsSection(props));
 	assert.deepStrictEqual(collectByClass(catalogVendorByKey(nextTree, 'zhipu'), 'dsb-model').map((one) => one.props.key),
-		['GLM-5.3-Flash', 'GLM-5.3-FlashX'], '被删除的官方模型不再显示');
+		['GLM-5.4', 'GLM-5.3-FlashX', 'GLM-5.3-Flash'], '被删除的官方模型不再显示');
 	const resetBtn3 = (function find(node) {
 		let found = null;
 		(function walk(n) {
@@ -2383,7 +2391,7 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 	assert.ok(saved3()['my-catalog-model'] !== undefined, '恢复默认保留自建条目');
 	assert.strictEqual(saved3()['my-catalog-model'].feeMultiplier, 3, '恢复默认保留自建条目的费用倍率');
 	assert.deepStrictEqual(collectByClass(catalogVendorByKey(nextTree, 'zhipu'), 'dsb-model').map((one) => one.props.key),
-		['GLM-5.3', 'GLM-5.3-Flash', 'GLM-5.3-FlashX'], '恢复默认后目录行回来');
+		['GLM-5.4', 'GLM-5.3', 'GLM-5.3-FlashX', 'GLM-5.3-Flash'], '恢复默认后目录行回来');
 	console.log('目录播种：29 条官方模型默认在价格表；目录只有价格卡；删除后行消失；恢复默认找回');
 }
 
@@ -3572,13 +3580,6 @@ assert.strictEqual(textOf(quietTree).indexOf('更新节假峰谷'), -1, '设置�
 assert.strictEqual(textOf(quietTree).indexOf('已写入'), -1, '设置页不再出现节假日状态文案');
 console.log('节假日：设置页按钮与状态文案已删除（改为每年 12/31 自动更新）');
 console.log('\nALL CHECKS PASSED');
-
-
-
-
-
-
-
 
 
 

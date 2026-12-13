@@ -13,6 +13,12 @@
  * DSH 主目录的取法与插件宿主代码一致：`DSH_HOME` 优先，否则 `~/.dsh`。
  * 这样测试里设了 `DSH_HOME` 也能带上，不会误指真实目录。
  *
+ * 安全边界（本轮修正）：
+ *   · **显式指定的路径无效（不存在 / 不是目录 / 包名不符）直接抛错**，绝不悄悄改用
+ *     自动探测到的其它目录 —— 否则一个拼错的环境变量会把文件写到别处；
+ *   · **自动探测到多个 profile 都装了本插件时抛错**，要求用环境变量显式指定要同步的
+ *     那一个，绝不"按名字排序取第一个"就随便写其中一个 profile。
+ *
  * 注意：**只做定位，不创建目录、不写任何东西**；找不到就返回 null，由调用方决定怎么报错。
  */
 const fs = require('fs');
@@ -52,6 +58,9 @@ function looksLikePlugin(dir) {
  *
  * 只读目录名、只读那几个候选的 package.json，不做递归全盘扫描。
  *
+ * 若**多个 profile** 都装了本插件，则抛错：这种机器上"自动选一个"等于随机写某个
+ * profile，必须让用户显式指定。
+ *
  * @returns {string|null} 找到的第一个插件目录
  */
 function scanKnownLayouts() {
@@ -59,11 +68,11 @@ function scanKnownLayouts() {
 
   /* ① 本地开发位置 */
   const local = path.join(home, 'local-plugins', PACKAGE_NAME);
-  if (looksLikePlugin(local)) return local;
+  if (looksLikePlugin(local)) return realPath(local);
 
   /* ③ 共享回退目录 */
   const shared = path.join(home, 'profiles', 'node_modules', PACKAGE_NAME);
-  if (looksLikePlugin(shared)) return shared;
+  if (looksLikePlugin(shared)) return realPath(shared);
 
   /* ② 各 profile 自己的 node_modules。profile 名不写死：列出来一个个试。 */
   const profilesRoot = path.join(home, 'profiles');
@@ -76,33 +85,78 @@ function scanKnownLayouts() {
   const found = [];
   for (const name of names) {
     const candidate = path.join(profilesRoot, name, 'node_modules', PACKAGE_NAME);
-    if (looksLikePlugin(candidate)) found.push(candidate);
+    if (looksLikePlugin(candidate)) {
+      const real = realPath(candidate);
+      if (!found.includes(real)) found.push(real);
+    }
   }
-  /* 多个 profile 都装了：按名字排序取第一个，保证同一台机器上每次结果一致
-     （不排序时 readdir 顺序依文件系统而异，会让"同步检查"时而通过时而失败）。 */
-  return found.length === 0 ? null : found.sort()[0];
+  if (found.length > 1) {
+    /* 多个 profile 都装了：不替用户挑，交给显式环境变量决定，避免"自动写到某个 profile"。 */
+    throw new Error('检测到多个 profile 都安装了 ' + PACKAGE_NAME + '：' + found.sort().join(', ')
+      + '。为避免误写多个 profile，请用 DSH_STATUS_BAR_PLUGIN_DIR 显式指定要同步的那一个。');
+  }
+  return found.length === 0 ? null : found[0];
+}
+
+/**
+ * 真实路径。Windows 上 junction 用 fs.realpathSync 会原样返回链接路径，必须用
+ * native 版；否则「junction 指向源目录」会被当成另一个目录，同步会写回源自己。
+ */
+function realPath(dir) {
+  return fs.realpathSync.native(dir);
+}
+
+/**
+ * 校验一个显式指定 / 程序化传入的插件根：必须真实存在、是目录、且包名匹配，否则抛错。
+ * @param {string} raw 原始路径
+ * @param {string} label 报错时使用的名称（环境变量名或参数名）
+ * @returns {string} 解析后的真实路径
+ */
+function requirePluginDir(raw, label) {
+  const dir = path.resolve(raw);
+  if (!fs.existsSync(dir)) {
+    throw new Error(label + ' 指向的目录不存在：' + dir
+      + '（显式指定的路径无效即报错，不会自动改用其它目录）');
+  }
+  if (!fs.statSync(dir).isDirectory()) {
+    throw new Error(label + ' 指向的不是目录：' + dir);
+  }
+  const real = realPath(dir);
+  if (!looksLikePlugin(real)) {
+    throw new Error(label + ' 指向的目录不是 ' + PACKAGE_NAME
+      + ' 插件（package.json 缺失或 name 不符）：' + real);
+  }
+  return real;
+}
+
+/** 解析显式指定的插件目录。 */
+function resolveExplicit(raw) {
+  return requirePluginDir(raw, 'DSH_STATUS_BAR_PLUGIN_DIR');
 }
 
 /** 依次尝试各类来源，返回第一个成立的绝对路径；都不成立返回 null。 */
 function pluginDir() {
-  /* 1) 环境变量显式指定：即使 package.json 认不出也接受（调用方可能有意指向别处） */
+  /* 1) 环境变量显式指定：无效直接抛错，不回退到自动探测（防止写到非预期目录） */
   const explicit = process.env.DSH_STATUS_BAR_PLUGIN_DIR;
   if (typeof explicit === 'string' && explicit.trim().length > 0) {
-    const dir = path.resolve(explicit.trim());
-    if (fs.existsSync(dir)) return dir;
+    return resolveExplicit(explicit.trim());
   }
 
-  /* 2) DSH 主目录下的已知安装布局 */
+  /* 2) DSH 主目录下的已知安装布局（多个 profile 命中会抛错） */
   const scanned = scanKnownLayouts();
   if (scanned !== null) return scanned;
 
   /* 3) 由本文件位置推导：tools/ 的上一级（脚本就住在插件目录里时天然成立） */
   const derived = path.join(__dirname, '..');
-  if (looksLikePlugin(derived)) return derived;
+  if (looksLikePlugin(derived)) return realPath(derived);
 
   return null;
 }
 
 module.exports = {
+  PACKAGE_NAME: PACKAGE_NAME,
+  looksLikePlugin: looksLikePlugin,
+  realPath: realPath,
+  requirePluginDir: requirePluginDir,
   pluginDir: pluginDir,
 };

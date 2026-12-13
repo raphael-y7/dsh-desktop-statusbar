@@ -17,6 +17,7 @@ import {
   isLocalOriginHeaderForTest as isLocalOriginHeader,
   isCrossSiteFetchSiteForTest as isCrossSiteFetchSite,
   isLoopbackAddressForTest as isLoopbackAddress,
+  isLocalSourceRequestForTest as isLocalSourceRequest,
 } from '../lib/index.js'
 
 /* 假的宿主上下文：监听器权威 origin 固定为 http://127.0.0.1:1234 */
@@ -92,6 +93,22 @@ check('sec-fetch-site 为 cross-site → 判定跨站', () => {
 
 check('sec-fetch-site 为 same-origin → 不跨站', () => {
   assert.equal(isCrossSiteFetchSite('same-origin'), false)
+})
+
+check('isLocalSourceRequest：回环 TCP + 本机 Host → 允许', () => {
+  assert.equal(isLocalSourceRequest({ headers: { host: '127.0.0.1:1234' }, socket: { remoteAddress: '127.0.0.1' } }, ctx), true)
+})
+
+check('isLocalSourceRequest：非回环 TCP 对端 → 拒绝', () => {
+  assert.equal(isLocalSourceRequest({ headers: { host: '127.0.0.1:1234' }, socket: { remoteAddress: '10.0.0.7' } }, ctx), false)
+})
+
+check('isLocalSourceRequest：非本机 Host → 拒绝', () => {
+  assert.equal(isLocalSourceRequest({ headers: { host: 'evil.example.com' }, socket: { remoteAddress: '127.0.0.1' } }, ctx), false)
+})
+
+check('isLocalSourceRequest：sec-fetch-site=cross-site → 拒绝', () => {
+  assert.equal(isLocalSourceRequest({ headers: { host: '127.0.0.1:1234', 'sec-fetch-site': 'cross-site' }, socket: { remoteAddress: '127.0.0.1' } }, ctx), false)
 })
 
 console.log('\nverify-host-guards: ' + passed + ' 项通过')

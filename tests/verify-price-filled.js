@@ -83,6 +83,13 @@ store.set(CONFIG_KEY, JSON.stringify({
 			tiered: false,
 			peak: { input: 3, cacheRead: null, cacheWrite: null, output: null },
 			offPeak: Object.assign({}, N4)
+		},
+		/* 折算出的 6 位美元单价（新装 USD / 官方人民币价切到 USD）：打开再保存不能被两位小数洗掉 */
+		'tiny-usd': {
+			tiered: false,
+			currency: 'USD',
+			peak: { input: 0.444944, cacheRead: 0.003708, cacheWrite: 0, output: 0.889888 },
+			offPeak: Object.assign({}, N4)
 		}
 	}
 }));
@@ -341,6 +348,16 @@ assert.deepStrictEqual(savedModels()['clear-me'].peak,
 tree = renderSettings();
 assert.ok(cardByKey(tree, 'clear-me') !== undefined, '6) 卡片仍留在列表里');
 console.log('6 全清空保存：条目保留、价格留空（不再等于取消添加）');
+
+/* -------------------------------------------- 6b：小额美元单价（6 位小数）打开再保存不能被舍成 0 */
+const tinyCard = cardByKey(openCard('tiny-usd'), 'tiny-usd');
+assert.deepStrictEqual(numberValues(tinyCard), ['0.003708', '0.444944', '0.889888'],
+	'6b) 带更多小数位的单价要完整显示（固定两位会把 0.003708 显示成 0.00），实际 ' + JSON.stringify(numberValues(tinyCard)));
+buttonByLabel(tinyCard, t('priceSave')).props.onClick();
+assert.deepStrictEqual(savedModels()['tiny-usd'].peak,
+	{ input: 0.444944, cacheRead: 0.003708, cacheWrite: 0, output: 0.889888 },
+	'6b) 不改任何格子直接保存：单价原样，不舍成 0，实际 ' + JSON.stringify(savedModels()['tiny-usd'].peak));
+console.log('6b 小额美元单价：完整显示、直接保存不丢精度（0.003708 不变 0）');
 
 /* -------------------------------------------- 7：逐格语义 + 匹配层（全 0 / 全 null 都算"没定价"） */
 /* tierValue：没填（null / undefined / ""）→ null；填了就是数字 —— 明确填的 0 是数字 0，不是"没填" */
