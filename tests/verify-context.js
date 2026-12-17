@@ -15,7 +15,7 @@ const PLUGIN = path.join(__dirname, '..', 'lib', 'client.js');
 let code = fs.readFileSync(PLUGIN, 'utf8');
 const marker = '\t\texports.apply = apply;';
 code = code.replace(marker,
-	'\t\texports.__test = { contextOccupancy, formatTokensExact, meterView, compactPercent, dashMeter, resolveMeterHold, segmentView, segmentText, contextRing, SEGMENTS };\n' + marker);
+	'\t\texports.__test = { contextOccupancy, formatTokensExact, meterView, compactPercent, meterBreakdownFallback, dashMeter, resolveMeterHold, segmentView, segmentText, contextRing, SEGMENTS };\n' + marker);
 
 const fakeWindow = {
 	localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
@@ -212,6 +212,36 @@ assert.ok(Math.abs(api.compactPercent({ contextWindow: 1000000, maxOutputTokens:
 [null, undefined, {}, { contextWindow: 0 }, { contextWindow: -1 }, { contextWindow: '1000000' }, { maxOutputTokens: 384000 }].forEach((capacity) => {
 	assert.strictEqual(api.compactPercent(capacity), null, 'capacity 无效仍 null：' + JSON.stringify(capacity));
 });
+/* 3.1.3：动态压缩阈值 —— thresholdRatio / headroomTokens 优先读 capacity 的新字段，非法回退旧默认 */
+const ratioHalf = api.compactPercent({ contextWindow: 1000000, maxOutputTokens: 384000, thresholdRatio: 0.5, headroomTokens: 65536 });
+assert.ok(Math.abs(ratioHalf - 50) < 1e-9, 'thresholdRatio=0.5 → 50%，实际 ' + ratioHalf);
+const ratioHalfNoOutput = api.compactPercent({ contextWindow: 1000000, thresholdRatio: 0.5 });
+assert.ok(Math.abs(ratioHalfNoOutput - 50) < 1e-9, 'thresholdRatio=0.5 + 默认 128000 输出 → 50%，实际 ' + ratioHalfNoOutput);
+const headroomChanged = api.compactPercent({ contextWindow: 1000000, maxOutputTokens: 384000, thresholdRatio: 0.8, headroomTokens: 200000 });
+assert.ok(Math.abs(headroomChanged - 41.6) < 1e-9, 'headroomTokens=200000 → 41.6%，实际 ' + headroomChanged);
+const dynamicMeter = api.meterView(baseSrc.pressure, baseSrc.breakdown, { contextWindow: 1000000, maxOutputTokens: 384000, thresholdRatio: 0.5, headroomTokens: 65536 }, t);
+assert.ok(Math.abs(dynamicMeter.compact - 50) < 1e-9, 'meterView 的 compact 也用 thresholdRatio=0.5 → 50%');
+[null, 0, -0.1, 1.2, NaN, '0.5'].forEach((bad) => {
+	assert.ok(Math.abs(api.compactPercent({ contextWindow: 1000000, maxOutputTokens: 384000, thresholdRatio: bad }) - 55.0464) < 1e-6,
+		'thresholdRatio 非法 → 回退 0.8 默认：' + String(bad));
+});
+[null, -1, NaN, '1'].forEach((bad) => {
+	assert.ok(Math.abs(api.compactPercent({ contextWindow: 1000000, maxOutputTokens: 384000, headroomTokens: bad }) - 55.0464) < 1e-6,
+		'headroomTokens 非法 → 回退 65536 默认：' + String(bad));
+});
+console.log('= 3.1.3 动态压缩阈值：thresholdRatio 0.5 → 50%；headroom 200000 → 41.6%；非法值回退默认');
+
+/* 3.1.3 冷启动兜底：contextBreakdown 三项之和 → meterView（35% 锚点） */
+const coldFallback = api.meterBreakdownFallback({ systemTokens: 6163, toolsTokens: 10656, messageTokens: 77220 }, 272000, null, t);
+assert.ok(coldFallback !== null && coldFallback.percent === 35, 'breakdown 三项和 94,039 / 272K → 35%，实际 ' + (coldFallback && coldFallback.percent));
+assert.strictEqual(coldFallback.used, '94,039', '冷启动兜底 used 用三项和精确值');
+assert.strictEqual(coldFallback.window, '272K', '冷启动兜底 window');
+assert.strictEqual(coldFallback.rows.length, 3, '冷启动兜底保留 breakdown 三行');
+assert.strictEqual(api.meterBreakdownFallback({ systemTokens: 0, toolsTokens: 0, messageTokens: 0 }, 272000, null, t), null, 'breakdown 全 0 → null');
+assert.strictEqual(api.meterBreakdownFallback(undefined, 272000, null, t), null, '无 breakdown → null');
+assert.strictEqual(api.meterBreakdownFallback({ systemTokens: 1 }, 0, null, t), null, '窗口无效 → null');
+console.log('= 3.1.3 冷启动兜底：breakdown 三项和 94,039 / 272K → 35%；无 breakdown 仍 null');
+
 console.log('= 圆环带上下文占用气泡；压缩点随模型自适应；token 计数段已并入总计，峰谷可点');
 
 /* ------------------------------------------------------------- 圆环几何 */

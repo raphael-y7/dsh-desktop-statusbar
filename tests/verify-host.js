@@ -26,6 +26,7 @@ globalThis.setInterval = () => 0;
 	const logs = [];
 	const effectCleanups = [];
 	const disposed = [];
+	const fakeServices = { agents: undefined, agentPresets: undefined };
 	mod.apply({
 		logger: { info: (m) => logs.push(m) },
 		effect: (fn) => {
@@ -40,7 +41,8 @@ globalThis.setInterval = () => 0;
 			}
 		},
 		webServer: { register: () => () => {} },
-		credentials: undefined
+		credentials: undefined,
+		get: (name) => (name === 'agents' ? fakeServices.agents : (name === 'agentPresets' ? fakeServices.agentPresets : undefined))
 	});
 	/* 卸载路径：effect 的同步 cleanup 必须能在 handle ready 之前/之后都走到 dispose。 */
 	for (const cleanup of effectCleanups) cleanup();
@@ -444,6 +446,55 @@ globalThis.setInterval = () => 0;
 	capacityProj.wire.viewSchema.parse(capacityWire);
 	assert.strictEqual(capacityWire.updatedAt, undefined, 'sessionCapacity wire 视图不带 updatedAt（客户端从不读）');
 	assert.strictEqual(capacityWire.contextWindow, 128000, 'sessionCapacity wire 保留 contextWindow');
+	/* 3.1.3 动态压缩阈值投影：thresholdRatio / headroomTokens 从当前 session 的 compaction
+	   服务 ResolvedConfig 取；modelPolicies 按当前 request 的 provider/model 精确覆盖。 */
+	assert.strictEqual(capacityProj.stateVersion, 3, 'sessionCapacity stateVersion 升到 3');
+	const capAgent = { ctx: {} };
+	let capConfig = { thresholdRatio: 0.5, headroomTokens: 65536, modelPolicies: [] };
+	fakeServices.agents = { get: (id) => (id === 's1' ? capAgent : undefined) };
+	fakeServices.agentPresets = { serviceFor: (agent, name) => (agent === capAgent && name === 'compaction' ? { config: capConfig } : undefined) };
+	let capDynamic = capacityProj.init({ id: 's1', agentPreset: 'standard-50' });
+	capacityProj.stateSchema.parse(capDynamic);
+	capDynamic = capacityProj.apply(capDynamic, { type: 'request/context', time: Date.now(), data: { contextWindow: 1000000 } });
+	capDynamic = capacityProj.apply(capDynamic, { type: 'request/header', time: Date.now(), data: { header: { config: { provider: 'p', model: 'm' } } } });
+	const capDynamicWire = capacityProj.wire.view(capDynamic);
+	capacityProj.wire.viewSchema.parse(capDynamicWire);
+	assert.strictEqual(capDynamicWire.thresholdRatio, 0.5, '投影 wire 带 thresholdRatio=0.5（standard-50）');
+	assert.strictEqual(capDynamicWire.headroomTokens, 65536, '投影 wire 带 headroomTokens=65536');
+	assert.strictEqual(capDynamicWire.sessionId, undefined, 'sessionId 只留在 state，不进 wire');
+	assert.strictEqual(capDynamicWire.modelPolicies, undefined, 'modelPolicies 不进 wire');
+
+	capConfig = { thresholdRatio: 0.5, headroomTokens: 65536, modelPolicies: [{ provider: 'p', model: 'm', thresholdRatio: 0.6, headroomTokens: 1024 }] };
+	let capPolicy = capacityProj.init({ id: 's1' });
+	capPolicy = capacityProj.apply(capPolicy, { type: 'request/header', time: Date.now(), data: { header: { config: { provider: 'p', model: 'm' } } } });
+	let capPolicyWire = capacityProj.wire.view(capPolicy);
+	assert.strictEqual(capPolicyWire.thresholdRatio, 0.6, 'modelPolicies 命中 → thresholdRatio 0.6');
+	assert.strictEqual(capPolicyWire.headroomTokens, 1024, 'modelPolicies 命中 → headroomTokens 1024');
+	capPolicy = capacityProj.apply(capPolicy, { type: 'request/header', time: Date.now(), data: { header: { config: { provider: 'other', model: 'm' } } } });
+	capPolicyWire = capacityProj.wire.view(capPolicy);
+	assert.strictEqual(capPolicyWire.thresholdRatio, 0.5, 'modelPolicies 不匹配 → 回 base 0.5');
+	assert.strictEqual(capPolicyWire.headroomTokens, 65536, 'modelPolicies 不匹配 → 回 base 65536');
+
+	const presetConfigs = { standard: { thresholdRatio: 0.8, headroomTokens: 65536, modelPolicies: [] }, 'standard-50': { thresholdRatio: 0.5, headroomTokens: 65536, modelPolicies: [] } };
+	let activePresetName = 'standard';
+	fakeServices.agentPresets = { serviceFor: (agent, name) => (agent === capAgent && name === 'compaction' ? { config: presetConfigs[activePresetName] } : undefined) };
+	let capPreset = capacityProj.init({ id: 's1', agentPreset: 'standard' });
+	assert.strictEqual(capacityProj.wire.view(capPreset).thresholdRatio, 0.8, 'preset 切换前：standard → 0.8');
+	activePresetName = 'standard-50';
+	capPreset = capacityProj.apply(capPreset, { type: 'agent-preset/selected', time: Date.now(), data: { agentPreset: 'standard-50' } });
+	assert.strictEqual(capacityProj.wire.view(capPreset).thresholdRatio, 0.5, 'agent-preset/selected 后 → 0.5');
+	activePresetName = 'standard';
+	capPreset = capacityProj.apply(capPreset, { type: 'agent-preset/selected', time: Date.now(), data: { agentPreset: 'standard' } });
+	assert.strictEqual(capacityProj.wire.view(capPreset).thresholdRatio, 0.8, '切回 standard → 0.8');
+
+	fakeServices.agents = { get: () => undefined };
+	const capNoAgent = capacityProj.init({ id: 'no-live' });
+	const capNoAgentWire = capacityProj.wire.view(capNoAgent);
+	assert.strictEqual(capNoAgentWire.thresholdRatio, null, '无 live agent → thresholdRatio null（客户端回退默认）');
+	assert.strictEqual(capNoAgentWire.headroomTokens, null, '无 live agent → headroomTokens null（客户端回退默认）');
+	fakeServices.agents = undefined;
+	fakeServices.agentPresets = undefined;
+	console.log('3.1.3 动态压缩阈值投影：thresholdRatio 0.5 → 50% · modelPolicies 精确覆盖 · preset 切换 · stateVersion 3');
 	const progressWire = progressProj.wire.view(progress);
 	progressProj.wire.viewSchema.parse(progressWire);
 	assert.strictEqual(progressWire.compactTurn, undefined, 'progress wire 视图不带 compactTurn');

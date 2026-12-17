@@ -328,6 +328,28 @@ assert.strictEqual(api.resolveMeterHold(staleMeter.hold, 's2', mvA, meterRaw).vi
 assert.strictEqual(api.resolveMeterHold(staleMeter.hold, 's1', mvA, meterRaw).view, mvA,
 	'切回原会话时，原 pressure 对象重新属于自己 → 允许恢复');
 console.log('四 圆环 hold：缺 pressure / 0 快照沿用；真实更小值替换；换会话不串');
+/* 3.1.3 冷启动 breakdown 兜底：suspect 且无 held/remount 时第 6 参 recovered 生效；held/remount 仍优先。 */
+const recoveredView = api.meterView(
+	{ projectedTokens: 94039, contextWindow: 272000 },
+	{ systemTokens: 6163, toolsTokens: 10656, messageTokens: 77220 }, null, t);
+assert.strictEqual(recoveredView.percent, 35, 'recovered view：breakdown 三项和 94,039 / 272K → 35%');
+const suspectView = api.meterView(
+	{ projectedTokens: 20, contextWindow: 272000 },
+	{ systemTokens: 6163, toolsTokens: 10656, messageTokens: 77220 }, null, t);
+const noPrevHold = { sessionId: null, view: null, raw: null };
+assert.strictEqual(api.resolveMeterHold(noPrevHold, 's1', suspectView, null, null, recoveredView).view, recoveredView,
+	'6 参：suspect 且无 held/remount → 用 recovered 兜底');
+assert.strictEqual(api.resolveMeterHold(noPrevHold, 's1', suspectView, null, null, undefined).view, null,
+	'第 6 参 undefined 不被当作有效 view（旧调用不受影响）');
+assert.strictEqual(api.resolveMeterHold(noPrevHold, 's1', suspectView, null, null).view, null,
+	'旧 5 参调用仍回 null（兼容）');
+assert.strictEqual(api.resolveMeterHold(meter.hold, 's1', suspectView, null, null, recoveredView).view, mvA,
+	'held 优先：有 held 时仍用 62%，不用 recovered');
+assert.strictEqual(api.resolveMeterHold(noPrevHold, 's1', suspectView, null, mvA, recoveredView).view, mvA,
+	'remount 优先：有 remount 时仍用 62%，不用 recovered');
+assert.strictEqual(api.resolveMeterHold(noPrevHold, 's1', suspectView, null, null, suspectView).view, null,
+	'recovered 自身可疑时不采用');
+console.log('四b 冷启动 breakdown 兜底：6 参 recovered 生效；held/remount 仍优先；旧调用兼容');
 
 /* ============================================================ 五、真实 StatusBar 渲染回归 */
 const callA = callOf(1000000, 0);

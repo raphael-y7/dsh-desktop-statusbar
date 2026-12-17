@@ -386,9 +386,11 @@ STABLE_KEYS.forEach((key) => {
 ['systemTokens', 'toolsTokens', 'messageTokens'].forEach((key) => {
 	assert.strictEqual(typeof one.breakdown[key], 'number', 'breakdown.' + key + ' 必须是数字');
 });
-['contextWindow', 'maxOutputTokens'].forEach((key) => {
+['contextWindow', 'maxOutputTokens', 'thresholdRatio', 'headroomTokens'].forEach((key) => {
 	assert.strictEqual(typeof one.capacity[key], 'number', 'capacity.' + key + ' 必须是数字');
 });
+assert.strictEqual(one.capacity.thresholdRatio, 0.8, 'dev capacity thresholdRatio 默认 0.8');
+assert.strictEqual(one.capacity.headroomTokens, 65536, 'dev capacity headroomTokens 默认 65536');
 assert.ok(Array.isArray(one.daily.days) && one.daily.days.length > 0, 'daily.days 不能为空');
 assert.ok(one.daily.totals !== undefined && one.daily.month !== undefined && one.daily.year !== undefined,
 	'daily 必须同时给 totals / month / year');

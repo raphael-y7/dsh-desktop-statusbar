@@ -320,6 +320,59 @@ const projA = {
 	console.log('三b 失败回退上下文快照：同会话 held 保留 · 重挂载 remount 缓存兜底 · 不污染缓存 · 真实压缩替换 · 新会话不串');
 }
 
+/* ================================================================ 三c、冷启动上下文圆环恢复（3.1.3） */
+{
+	const coldUsage = usageOf([callA], [callA], null, 1);
+	const coldProj = {
+		desktopStatusbarUsage: coldUsage,
+		desktopStatusbarModel: { provider: 'official', model: 'cny-model' },
+		contextPressure: { projectedTokens: 20, contextWindow: 272000 },
+		contextBreakdown: { systemTokens: 6163, toolsTokens: 10656, messageTokens: 77220 },
+		desktopStatusbarCapacity: { contextWindow: 272000, maxOutputTokens: null }
+	};
+	eq(ringPercent(makeBar(api, coldProj, 'cold-1').render()), '35', 'C1 冷启动可疑快照 + 有成功历史 → breakdown 三项和 35%');
+	eq(ringPercent(makeBar(api, coldProj, 'cold-1').render()), '35', 'C2 再渲染一次仍 35%');
+	const noRealUsage = Object.assign({}, coldProj, { desktopStatusbarUsage: usageOf([], [], null, 1) });
+	eq(ringPercent(makeBar(api, noRealUsage, 'cold-nousage').render()), null, 'C3 usageSnapshotHasReal 门：无成功用量 → 空环');
+	eq(ringPercent(makeBar(api, Object.assign({}, coldProj, { contextBreakdown: undefined }), 'cold-nobreak').render()), '0', 'C4 无 breakdown → 不触发 35% 兜底（原 0% 快照仍走 fresh）');
+	eq(ringPercent(makeBar(api, Object.assign({}, coldProj, { contextBreakdown: { systemTokens: 0, toolsTokens: 0, messageTokens: 0 } }), 'cold-zerobreak').render()), '0', 'C5 breakdown 全 0 → 不触发 35% 兜底（原 0% 快照仍走 fresh）');
+	const coldCached = JSON.parse(storage.map.get(REMOUNT_KEY) || '{"sessions":{}}').sessions['cold-1'];
+	eq(coldCached === undefined ? undefined : coldCached.meter, undefined, 'C6 fallback 不写 remount 缓存（写入条件未改）');
+	eq(ringPercent(makeBar(api, { desktopStatusbarUsage: undefined, desktopStatusbarModel: undefined, contextPressure: undefined, contextBreakdown: undefined }, 'cold-1').remount()), null, 'C6 重挂载无投影 → 空环');
+	const coldHeld = makeBar(api, projA, 'cold-held');
+	eq(ringPercent(coldHeld.render()), '62', 'C7 有 held 时先显示 62%');
+	coldHeld.update(coldProj);
+	eq(ringPercent(coldHeld.render()), '62', 'C7 held 优先：有同会话 held 62% 不被 breakdown 35% 抢');
+	makeBar(api, projA, 'cold-rem').render();
+	eq(ringPercent(makeBar(api, coldProj, 'cold-rem').remount()), '62', 'C8 remount 优先：缓存 62% 不被 breakdown 35% 抢');
+	console.log('三c 冷启动上下文圆环恢复：breakdown 三项和 94,039 → 35% · usageSnapshotHasReal 门 · held/remount 优先 · 无 breakdown 不兜底');
+}
+
+/* ================================================================ 三d、remount capacity 新字段（3.1.3） */
+{
+	const capProj = {
+		desktopStatusbarUsage: usageOf([callA], [callA], null, 1),
+		desktopStatusbarModel: { provider: 'official', model: 'cny-model' },
+		contextPressure: pressureOf(620000, 1000000),
+		contextBreakdown: { systemTokens: 1900, toolsTokens: 7300, messageTokens: 181000 },
+		desktopStatusbarCapacity: { contextWindow: 1000000, maxOutputTokens: 384000, thresholdRatio: 0.5, headroomTokens: 65536 }
+	};
+	const first = makeBar(api, capProj, 'cap-serial').render();
+	eq(ringPercent(first), '62', 'D1 动态阈值不改变占用百分比');
+	const capCached = JSON.parse(storage.map.get(REMOUNT_KEY) || '{"sessions":{}}').sessions['cap-serial'];
+	ok(capCached !== undefined && capCached.meter !== undefined && capCached.meter.capacity !== undefined, 'D2 remount 缓存有 capacity');
+	eq(capCached.meter.capacity.thresholdRatio, 0.5, 'D3 remount 缓存序列化 thresholdRatio');
+	eq(capCached.meter.capacity.headroomTokens, 65536, 'D3 remount 缓存序列化 headroomTokens');
+	const trackDash = (tree) => {
+		const node = collectByClass(tree, 'dsb-ring-track')[0];
+		return node === undefined ? undefined : node.props.strokeDasharray;
+	};
+	ok(trackDash(first) !== undefined, 'D4 首次渲染的圆环带压缩缺口');
+	const again = makeBar(api, { desktopStatusbarUsage: undefined, desktopStatusbarModel: undefined, contextPressure: undefined, contextBreakdown: undefined }, 'cap-serial').remount();
+	eq(trackDash(again), trackDash(first), 'D5 remount 后仍按 thresholdRatio=0.5 的缺口（旧版只存 0.8 会不等）');
+	console.log('三d remount capacity 新字段：thresholdRatio 0.5 / headroomTokens 65536 序列化并在重挂载后仍生效');
+}
+
 /* ================================================================ 四、只有 last、没有 calls */
 {
 	const seed = makeBar(api, projA, 's1');

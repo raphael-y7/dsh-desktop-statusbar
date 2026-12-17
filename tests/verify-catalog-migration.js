@@ -590,7 +590,7 @@ function oldArgonWithBase(baseCurrency) {
 
 	/* docs/official-models.md：版本标题、汇总、Alibaba 行数与顺序 */
 	const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-	assert.strictEqual(pkg.version, '3.1.2', '发布版本仍为 3.1.2');
+	assert.strictEqual(pkg.version, '3.1.3', '发布版本已升 3.1.3');
 	const md = fs.readFileSync(path.join(__dirname, '..', 'docs', 'official-models.md'), 'utf8');
 	assert.ok(md.includes('# 官方模型价格参考（3.1.2，数据快照 2026-12-17）'), 'official-models.md 标题含 3.1.2 与快照日期 2026-12-17');
 	assert.ok(md.includes('覆盖 11 家厂商共 48 款模型'), 'official-models.md 汇总为 11 家厂商 48 款模型');
