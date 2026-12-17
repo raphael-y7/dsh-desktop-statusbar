@@ -71,6 +71,12 @@ function boot(stored) {
 
 const api = boot({ version: 4, enabled: true, models: NULL_BOOK });
 assert.strictEqual(api.PRICE_VERSION, 11, '价格库迁移版本应为 11（v11 补 13 个 Qwen 主模型）');
+assert.deepStrictEqual(
+	Object.keys(api.MODEL_PRESENTATION).filter((name) => api.MODEL_PRESENTATION[name].manufacturer === 'alibaba'),
+	['qwen4-max', 'qwen3.8-max', 'qwen4-35b-a3b', 'qwen3.8-flash', 'qwen3.8-27b', 'qwen3.8-2.4t-a95b', 'qwen3.7-max',
+		'qwen3.6-27b', 'qwen3.6-35b-a3b', 'qwen3.7-plus', 'qwen3.7-flash', 'qwen3.6-plus', 'qwen3.6-flash',
+		'qwen3.5-omni-plus', 'qwen3.5-omni-flash', 'qwen3.8-omni-flash'],
+	'Alibaba 16 条按 AA 分数重排（scores.json alibabaOrder）');
 
 /* 1. 判定：全 null / 空 → 缺失；明确填 0 或任何数字格 → 不是缺失 */
 assert.strictEqual(api.pricesMissing(NULL_BOOK), true, '全 null 的库算缺失');

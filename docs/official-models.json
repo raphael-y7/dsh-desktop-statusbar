@@ -488,6 +488,42 @@
           "aaVerifiedAt": "2026-12-13"
         },
         {
+          "name": "qwen3.8-max",
+          "currency": "CNY",
+          "input": 12,
+          "cacheRead": 1.5,
+          "cacheWrite": 15,
+          "output": 36,
+          "note": "隐式缓存命中 1.5（显式命中 1.0），显式缓存创建 5m 档 15；Batch File 6/18。",
+          "source": "https://platform.qianwenai.com/docs/models/qwen3-8-max",
+          "verifiedAt": "2026-12-17",
+          "aaStatus": "verified",
+          "aaIndex": 33.6861915246676,
+          "aaModel": "Qwen3.8 Max (0902)",
+          "aaSlug": "qwen3-8-max",
+          "aaConfig": null,
+          "aaSource": "https://artificialanalysis.ai/models/qwen3-8-max",
+          "aaVerifiedAt": "2026-12-17"
+        },
+        {
+          "name": "qwen4-35b-a3b",
+          "currency": "CNY",
+          "input": 0.4,
+          "cacheRead": 0.02,
+          "cacheWrite": 0.5,
+          "output": 2.4,
+          "note": "显式/隐式缓存命中均 0.02；显式缓存创建 5m 档 0.5，1h 档 0.8。",
+          "source": "https://platform.qianwenai.com/docs/models/qwen4-35b-a3b",
+          "verifiedAt": "2026-12-17",
+          "aaStatus": "verified",
+          "aaIndex": 24.714610711491,
+          "aaModel": "Qwen4 35B A3B (Xhigh)",
+          "aaSlug": "qwen4-35b-a3b",
+          "aaConfig": "Xhigh",
+          "aaSource": "https://artificialanalysis.ai/models/qwen4-35b-a3b",
+          "aaVerifiedAt": "2026-12-17"
+        },
+        {
           "name": "qwen3.8-flash",
           "currency": "CNY",
           "input": 0.8,
@@ -525,25 +561,6 @@
           "aaVerifiedAt": "2026-12-13"
         },
         {
-          "name": "qwen3.8-max",
-          "currency": "CNY",
-          "input": 12,
-          "cacheRead": 1.5,
-          "cacheWrite": 15,
-          "output": 36,
-          "note": "隐式缓存命中 1.5（显式命中 1.0），显式缓存创建 5m 档 15；Batch File 6/18。",
-          "source": "https://platform.qianwenai.com/docs/models/qwen3-8-max",
-          "verifiedAt": "2026-12-17",
-          "aaStatus": "missing",
-          "aaIndex": null,
-          "aaModel": null,
-          "aaSlug": null,
-          "aaConfig": null,
-          "aaSource": null,
-          "aaVerifiedAt": "2026-12-17",
-          "aaMissing": true
-        },
-        {
           "name": "qwen3.8-2.4t-a95b",
           "currency": "CNY",
           "input": 12,
@@ -552,25 +569,6 @@
           "output": 36,
           "note": "隐式缓存命中 1.5（显式命中 1.0），显式缓存创建 15；仅文本输入。",
           "source": "https://platform.qianwenai.com/docs/models/qwen3-8-2-4t-a95b",
-          "verifiedAt": "2026-12-17",
-          "aaStatus": "missing",
-          "aaIndex": null,
-          "aaModel": null,
-          "aaSlug": null,
-          "aaConfig": null,
-          "aaSource": null,
-          "aaVerifiedAt": "2026-12-17",
-          "aaMissing": true
-        },
-        {
-          "name": "qwen4-35b-a3b",
-          "currency": "CNY",
-          "input": 0.4,
-          "cacheRead": 0.02,
-          "cacheWrite": 0.5,
-          "output": 2.4,
-          "note": "显式/隐式缓存命中均 0.02；显式缓存创建 5m 档 0.5，1h 档 0.8。",
-          "source": "https://platform.qianwenai.com/docs/models/qwen4-35b-a3b",
           "verifiedAt": "2026-12-17",
           "aaStatus": "missing",
           "aaIndex": null,
@@ -857,39 +855,6 @@
       ]
     },
     {
-      "id": "xai",
-      "label": "xAI Grok",
-      "source": "https://docs.x.ai/docs/pricing",
-      "note": "仅收录 Text API 文本模型；Imagine/Voice/Tools 按张、按秒、按次计价，未收录。",
-      "retention": "Grok 4.7，共 1 条。",
-      "models": [
-        {
-          "name": "grok-4.7",
-          "currency": "USD",
-          "input": 2,
-          "cacheRead": 0.5,
-          "cacheWrite": null,
-          "output": 6,
-          "longContext": {
-            "input": 4,
-            "cacheRead": 1,
-            "output": 12,
-            "threshold": "prompt >= 200k tokens"
-          },
-          "note": "短上下文价（<200k tokens）；≥200k tokens 的整单按 longContext 计费。缓存写入不收费；Batch 8 折；Priority 2x；US 区域端点 1.1x。 上下文 500k。",
-          "source": "https://docs.x.ai/docs/pricing",
-          "verifiedAt": "2026-11-04",
-          "aaStatus": "verified",
-          "aaIndex": 35.3663261006589,
-          "aaModel": "Grok 4.7 (Xhigh)",
-          "aaSlug": "grok-4-7",
-          "aaConfig": "Xhigh",
-          "aaSource": "https://artificialanalysis.ai/models/grok-4-7",
-          "aaVerifiedAt": "2026-12-13"
-        }
-      ]
-    },
-    {
       "id": "deepseek",
       "label": "DeepSeek",
       "source": "https://api-docs.deepseek.com/quick_start/pricing/",
@@ -915,12 +880,12 @@
           "source": "https://api-docs.deepseek.com/quick_start/pricing/",
           "verifiedAt": "2026-11-04",
           "aaStatus": "verified",
-          "aaIndex": 32.4041772319906,
-          "aaModel": "DeepSeek V4.1 Flash 1017 (Max)",
-          "aaSlug": "deepseek-v4-1-flash-1017",
+          "aaIndex": 40.6424255197576,
+          "aaModel": "DeepSeek V4.1 Flash 1214 (Max)",
+          "aaSlug": "deepseek-v4-1-flash",
           "aaConfig": "Max",
-          "aaSource": "https://artificialanalysis.ai/models/deepseek-v4-1-flash-1017",
-          "aaVerifiedAt": "2026-12-13",
+          "aaSource": "https://artificialanalysis.ai/models/deepseek-v4-1-flash",
+          "aaVerifiedAt": "2026-12-17",
           "aliases": [
             "deepseek-v4.1-flash-1017",
             "deepseek-v4.1-flash",
@@ -952,6 +917,39 @@
           "aaSlug": "deepseek-v4-pro",
           "aaConfig": "Max",
           "aaSource": "https://artificialanalysis.ai/models/deepseek-v4-pro",
+          "aaVerifiedAt": "2026-12-13"
+        }
+      ]
+    },
+    {
+      "id": "xai",
+      "label": "xAI Grok",
+      "source": "https://docs.x.ai/docs/pricing",
+      "note": "仅收录 Text API 文本模型；Imagine/Voice/Tools 按张、按秒、按次计价，未收录。",
+      "retention": "Grok 4.7，共 1 条。",
+      "models": [
+        {
+          "name": "grok-4.7",
+          "currency": "USD",
+          "input": 2,
+          "cacheRead": 0.5,
+          "cacheWrite": null,
+          "output": 6,
+          "longContext": {
+            "input": 4,
+            "cacheRead": 1,
+            "output": 12,
+            "threshold": "prompt >= 200k tokens"
+          },
+          "note": "短上下文价（<200k tokens）；≥200k tokens 的整单按 longContext 计费。缓存写入不收费；Batch 8 折；Priority 2x；US 区域端点 1.1x。 上下文 500k。",
+          "source": "https://docs.x.ai/docs/pricing",
+          "verifiedAt": "2026-11-04",
+          "aaStatus": "verified",
+          "aaIndex": 35.3663261006589,
+          "aaModel": "Grok 4.7 (Xhigh)",
+          "aaSlug": "grok-4-7",
+          "aaConfig": "Xhigh",
+          "aaSource": "https://artificialanalysis.ai/models/grok-4-7",
           "aaVerifiedAt": "2026-12-13"
         }
       ]

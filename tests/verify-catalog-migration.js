@@ -21,14 +21,20 @@ code = code.replace(marker,
 
 const CONFIG_KEY = 'dsh.desktopStatusBar.v1';
 const plain = (value) => JSON.parse(JSON.stringify(value));
-/* 3.1.2 新增 13 个 Qwen 主模型：前 3 个为原有条目（价格保持原样），后 13 个按目录顺序追加。 */
+/* 3.1.2 新增 13 个 Qwen 主模型（PRICE_BACKFILL_ADDED version 11 名单）；Alibaba 16 条最终按 AA 指数重排。 */
 const QWEN_OLD = ['qwen4-max', 'qwen3.8-flash', 'qwen3.8-27b'];
 const QWEN_NEW = [
 	'qwen3.8-max', 'qwen3.8-2.4t-a95b', 'qwen4-35b-a3b', 'qwen3.7-max', 'qwen3.6-27b',
 	'qwen3.6-35b-a3b', 'qwen3.7-plus', 'qwen3.7-flash', 'qwen3.6-plus', 'qwen3.6-flash',
 	'qwen3.5-omni-plus', 'qwen3.5-omni-flash', 'qwen3.8-omni-flash'
 ];
-const QWEN_ALL = QWEN_OLD.concat(QWEN_NEW);
+/** 3.1.2 按 AA 智力指数重排后的 Alibaba 16 条完整顺序（.team/rank312/scores.json 的 alibabaOrder）。 */
+const ALIBABA_ORDER = [
+	'qwen4-max', 'qwen3.8-max', 'qwen4-35b-a3b', 'qwen3.8-flash', 'qwen3.8-27b', 'qwen3.8-2.4t-a95b',
+	'qwen3.7-max', 'qwen3.6-27b', 'qwen3.6-35b-a3b', 'qwen3.7-plus', 'qwen3.7-flash', 'qwen3.6-plus',
+	'qwen3.6-flash', 'qwen3.5-omni-plus', 'qwen3.5-omni-flash', 'qwen3.8-omni-flash'
+];
+const QWEN_ALL = ALIBABA_ORDER;
 
 /** 3.1.1 旧目录（35 条）价格书夹具：从当前 docs 目录去掉 13 个新增 Qwen 后按官方价造出。 */
 function old311Models() {
@@ -225,8 +231,8 @@ function oldArgonWithBase(baseCurrency) {
 	const cfg = inst.api.snapshot();
 	/* 官方目录：厂商顺序与逐厂商型号顺序（用户 2026-12-13 确认：无独立分的高速/极速版紧挨基础版前面） */
 	assert.deepStrictEqual(plain(inst.api.MODEL_MANUFACTURERS), [
-		'anthropic', 'openai', 'google', 'minimax', 'moonshot', 'muse', 'alibaba', 'zhipu', 'xai', 'deepseek', 'xiaomi'
-	], '厂商顺序按 scope');
+		'anthropic', 'openai', 'google', 'minimax', 'moonshot', 'muse', 'alibaba', 'zhipu', 'deepseek', 'xai', 'xiaomi'
+	], '厂商顺序按 2026-12-17 AA 指数（DeepSeek 第 9，xai 第 10）');
 	const EXPECTED_MODELS = {
 		anthropic: ['claude-fable-5.2', 'claude-opus-5.5', 'claude-sonnet-5.5', 'claude-fable-5.1', 'claude-haiku-5.5'],
 		openai: ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna'],
@@ -561,6 +567,26 @@ function oldArgonWithBase(baseCurrency) {
 	assert.ok(String(docs.pruning).indexOf('48 款模型') !== -1, 'docs JSON pruning 汇总应为 48 款模型');
 	const alibabaVendor = docs.vendors.filter((vendor) => vendor.id === 'alibaba')[0];
 	assert.ok(String(alibabaVendor.retention).indexOf('16') !== -1, 'docs JSON alibaba.retention 应写明 16 条');
+	assert.deepStrictEqual(docs.vendors.map((vendor) => vendor.id), [
+		'anthropic', 'openai', 'google', 'minimax', 'moonshot', 'muse', 'alibaba', 'zhipu', 'deepseek', 'xai', 'xiaomi'
+	], 'docs 厂商顺序为 2026-12-17 AA 重排（DeepSeek 第 9，xai 第 10）');
+	assert.deepStrictEqual(alibabaVendor.models.map((model) => model.name), ALIBABA_ORDER, 'docs Alibaba 16 条严格按 AA 分数重排');
+	const aaModelOf = (name) => docsModels[name];
+	assert.strictEqual(aaModelOf('qwen3.8-max').aaIndex, 33.6861915246676, 'qwen3.8-max AA index');
+	assert.strictEqual(aaModelOf('qwen4-35b-a3b').aaIndex, 24.714610711491, 'qwen4-35b-a3b AA index');
+	assert.strictEqual(aaModelOf('deepseek-flash').aaIndex, 40.6424255197576, 'deepseek-flash AA index 1214');
+	assert.strictEqual(aaModelOf('deepseek-flash').aaModel, 'DeepSeek V4.1 Flash 1214 (Max)', 'deepseek-flash AA model 1214');
+	assert.strictEqual(aaModelOf('deepseek-flash').aaSlug, 'deepseek-v4-1-flash', 'deepseek-flash AA slug');
+	assert.strictEqual(aaModelOf('deepseek-flash').aaVerifiedAt, '2026-12-17', 'deepseek-flash AA verified date');
+	const vendorOrder = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'vendor-intelligence-order.json'), 'utf8'));
+	assert.deepStrictEqual(vendorOrder.map((one) => one.vendorId), [
+		'anthropic', 'openai', 'google', 'minimax', 'moonshot', 'muse', 'alibaba', 'zhipu', 'deepseek', 'xai', 'xiaomi'
+	], 'vendor-intelligence-order.json 厂商顺序 2026-12-17（DeepSeek 第 9，xAI 第 10）');
+	const deepseekRow = vendorOrder.filter((one) => one.vendorId === 'deepseek')[0];
+	assert.strictEqual(deepseekRow.model, 'DeepSeek V4.1 Flash 1214 (Max)', 'vendor-order deepseek 最高分模型 1214');
+	assert.strictEqual(deepseekRow.aaModelSlug, 'deepseek-v4-1-flash', 'vendor-order deepseek 最高分模型 slug');
+	assert.strictEqual(deepseekRow.aaIndex, 40.6424255197576, 'vendor-order deepseek 最高分');
+	assert.strictEqual(deepseekRow.verifiedAt, '2026-12-17', 'vendor-order deepseek 核实日期');
 
 	/* docs/official-models.md：版本标题、汇总、Alibaba 行数与顺序 */
 	const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
@@ -735,14 +761,14 @@ console.log('10 汇率刷新：手动改价/0/倍率/本币选择/国内价/Deep
 	assert.strictEqual(api.PRICE_BACKFILL_VERSION, 11, 'PRICE_BACKFILL_VERSION 应为 11');
 	const v11 = api.PRICE_BACKFILL_ADDED.filter((one) => one.version === 11);
 	assert.strictEqual(v11.length, 1, 'PRICE_BACKFILL_ADDED 有且只有一条 version 11');
-	assert.deepStrictEqual(plain(v11[0].names), QWEN_NEW, 'version 11 补播名单 = 13 个新增 Qwen 主模型（顺序与目录一致）');
+	assert.deepStrictEqual(plain(v11[0].names), QWEN_NEW, 'version 11 补播名单 = 13 个新增 Qwen 主模型（保持原序，不随 Alibaba 重排）');
 
 	const oldBook = old311Models();
 	assert.strictEqual(Object.keys(oldBook).length, 35, '3.1.1 旧目录夹具应为 35 条');
 	assert.deepStrictEqual(QWEN_OLD.filter((name) => oldBook[name] === undefined), [], '旧目录夹具含旧三项 Qwen');
 	const oldOrder = ['xiaomi', 'anthropic', 'openai', 'google', 'minimax', 'moonshot', 'muse', 'alibaba', 'zhipu', 'xai', 'deepseek', '__custom'];
 	const oldConfig311 = {
-		version: 6, priceVersion: 10, catalogResetVersion: 1, currency: 'CNY',
+		version: 6, priceVersion: 10, catalogResetVersion: 2, currency: 'CNY',
 		contextMeter: true, priceConfigured: true,
 		segments: ['status', 'counts', 'cacheHit', 'tps', 'ttft', 'sessionTime', 'lastCost', 'cost', 'balance'],
 		hidden: [],
@@ -754,7 +780,7 @@ console.log('10 汇率刷新：手动改价/0/倍率/本币选择/国内价/Deep
 	const upgraded = boot(oldConfig311);
 	const cfg = upgraded.api.snapshot();
 	assert.strictEqual(cfg.priceVersion, 11, '3.1.1（priceVersion=10）升级后 priceVersion 升到 11');
-	assert.strictEqual(cfg.catalogResetVersion, 1, '3.1.2 补播不改 catalogResetVersion');
+	assert.strictEqual(cfg.catalogResetVersion, inst.api.CATALOG_RESET_VERSION, '3.1.2 补播不改 catalogResetVersion');
 	assert.deepStrictEqual(plain(cfg.catalogOrder), oldOrder, '3.1.2 补播不重置用户手动厂商顺序');
 	assert.deepStrictEqual(plain(cfg.models['qwen4-max']), plain(oldBook['qwen4-max']), '已有 qwen4-max 价格不被覆盖');
 	assert.strictEqual(cfg.models['qwen4-max'].peak.cacheWrite, 20, '已有 qwen4-max cacheWrite 保持 20，不被改成 12.5');
@@ -879,7 +905,7 @@ console.log('10 汇率刷新：手动改价/0/倍率/本币选择/国内价/Deep
 		base: { currency: 'CNY', peak: { input: 12, cacheRead: 1.5, cacheWrite: 15, output: 36 }, offPeak: { input: 12, cacheRead: 1.5, cacheWrite: 15, output: 36 } }
 	};
 	const legacy = boot({
-		version: 6, priceVersion: 5, catalogResetVersion: 1, currency: 'CNY',
+		version: 6, priceVersion: 5, catalogResetVersion: 2, currency: 'CNY',
 		models: legacyBook, modelOrder: Object.keys(legacyBook), holidayDays: []
 	});
 	const cfg = legacy.api.snapshot();
@@ -891,6 +917,50 @@ console.log('10 汇率刷新：手动改价/0/倍率/本币选择/国内价/Deep
 	assert.strictEqual(cfg.models['qwen3.8-max'].peak.input, 12, '主线 qwen3.8-max 补播后保留');
 	assert.strictEqual(Object.keys(cfg.models).length, 48, 'priceVersion=5 老用户升级后也是 48 条官方目录');
 	console.log('14 priceVersion=5 老用户升级：v11 补播 + v5 清理后 16 个 Qwen 全在，已下架快照仍被清理');
+}
+
+/* ---------------------------------------------------------------- 15. CATALOG_RESET_VERSION 2：旧 3.1.2 的旧 catalogOrder / modelOrder 重排 */
+{
+	const inst = boot(undefined);
+	const api = inst.api;
+	assert.strictEqual(api.CATALOG_RESET_VERSION, 2, 'CATALOG_RESET_VERSION 应为 2（旧 3.1.2 的旧目录顺序重排）');
+	const docs = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'official-models.json'), 'utf8'));
+	const namesByVendor = {};
+	docs.vendors.forEach((vendor) => { namesByVendor[vendor.id] = vendor.models.map((model) => model.name); });
+	const oldVendorOrder = ['anthropic', 'openai', 'google', 'minimax', 'moonshot', 'muse', 'alibaba', 'zhipu', 'xai', 'deepseek', 'xiaomi'];
+	const oldAlibabaOrder = QWEN_OLD.concat(QWEN_NEW);
+	const oldModelOrder = [];
+	oldVendorOrder.forEach((id) => {
+		oldModelOrder.push(...(id === 'alibaba' ? oldAlibabaOrder : namesByVendor[id]));
+	});
+	assert.ok(oldVendorOrder.indexOf('xai') < oldVendorOrder.indexOf('deepseek'), '前提：旧 3.1.2 的 catalogOrder 里 xai 在 deepseek 前');
+
+	const legacyModels = plain(api.snapshot().models);
+	legacyModels['qwen4-max'].peak.input = 99;
+	legacyModels['qwen4-max'].offPeak.input = 99;
+	legacyModels['qwen4-max'].feeConfigured = true;
+	legacyModels['qwen4-max'].feeMultiplier = 2.5;
+	const userEdited = plain(legacyModels['qwen4-max']);
+	const legacy = boot({
+		version: 6, priceVersion: 11, catalogResetVersion: 1, currency: 'CNY',
+		contextMeter: true, priceConfigured: true,
+		segments: ['status', 'counts', 'cacheHit', 'tps', 'ttft', 'sessionTime', 'lastCost', 'cost', 'balance'],
+		hidden: [], models: legacyModels, modelOrder: oldModelOrder,
+		catalogOrder: oldVendorOrder.concat(['__custom']), holidayDays: []
+	});
+	const cfg = legacy.api.snapshot();
+	assert.strictEqual(cfg.catalogResetVersion, 2, '旧 3.1.2（catalogResetVersion=1）升级后 catalogResetVersion 升到 2');
+	assert.deepStrictEqual(plain(cfg.catalogOrder), plain(legacy.api.DEFAULT_CATALOG_ORDER),
+		'旧 3.1.2 的 catalogOrder 重新按新默认顺序生成（deepseek 在 xai 前）');
+	assert.ok(cfg.catalogOrder.indexOf('deepseek') < cfg.catalogOrder.indexOf('xai'), '重排后 deepseek 在 xai 前');
+	assert.strictEqual(cfg.catalogOrder.indexOf('deepseek'), 8, '重排后 deepseek 第 9 位（ index 8 ）');
+	assert.strictEqual(cfg.catalogOrder.indexOf('xai'), 9, '重排后 xai 第 10 位（ index 9 ）');
+	assert.deepStrictEqual(plain(cfg.modelOrder), Object.keys(legacy.api.MODEL_PRESENTATION),
+		'旧 3.1.2 的 modelOrder 重新按新目录顺序生成');
+	assert.deepStrictEqual(plain(cfg.modelOrder).filter((name) => QWEN_ALL.indexOf(name) !== -1), ALIBABA_ORDER,
+		'modelOrder 中 Alibaba 16 条按新序号排列');
+	assert.deepStrictEqual(plain(cfg.models['qwen4-max']), userEdited, '旧 3.1.2 的用户改价在重排后仍保留');
+	console.log('15 CATALOG_RESET_VERSION 2：旧 3.1.2 的旧 catalogOrder/modelOrder 重排为 deepseek 在 xai 前 + Alibaba16 新序，用户改价保留');
 }
 
 console.log('\nCATALOG MIGRATION CHECKS PASSED');

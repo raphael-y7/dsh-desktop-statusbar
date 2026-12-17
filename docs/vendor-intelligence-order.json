@@ -72,20 +72,20 @@
     "verifiedAt": "2026-12-13"
   },
   {
+    "vendorId": "deepseek",
+    "vendorLabel": "DeepSeek",
+    "model": "DeepSeek V4.1 Flash 1214 (Max)",
+    "aaModelSlug": "deepseek-v4-1-flash",
+    "aaIndex": 40.6424255197576,
+    "source": "https://artificialanalysis.ai/leaderboards/models",
+    "verifiedAt": "2026-12-17"
+  },
+  {
     "vendorId": "xai",
     "vendorLabel": "xAI Grok",
     "model": "Grok 4.7 (Xhigh)",
     "aaModelSlug": "grok-4-7",
     "aaIndex": 35.3663261006589,
-    "source": "https://artificialanalysis.ai/leaderboards/models",
-    "verifiedAt": "2026-12-13"
-  },
-  {
-    "vendorId": "deepseek",
-    "vendorLabel": "DeepSeek",
-    "model": "DeepSeek V4.1 Flash 1017 (Max)",
-    "aaModelSlug": "deepseek-v4-1-flash-1017",
-    "aaIndex": 32.4041772319906,
     "source": "https://artificialanalysis.ai/leaderboards/models",
     "verifiedAt": "2026-12-13"
   },

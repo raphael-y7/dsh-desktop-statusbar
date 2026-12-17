@@ -38,6 +38,9 @@ CATALOG_VENDORS.forEach((vendor) => { vendor.models.forEach((model) => { CATALOG
 /* 厂商默认顺序 = AA 智力指数（docs/vendor-intelligence-order.json） */
 const AA_VENDOR_ORDER = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'vendor-intelligence-order.json'), 'utf8'))
 	.map((one) => one.vendorId);
+assert.deepStrictEqual(AA_VENDOR_ORDER, [
+	'anthropic', 'openai', 'google', 'minimax', 'moonshot', 'muse', 'alibaba', 'zhipu', 'deepseek', 'xai', 'xiaomi'
+], 'AA 厂商顺序 2026-12-17 重排：DeepSeek 第 9，xAI 第 10');
 
 const marker = '\t\texports.apply = apply;';
 assert.ok(code.includes(marker), 'exports.apply marker not found');

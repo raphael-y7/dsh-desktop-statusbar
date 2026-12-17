@@ -35,6 +35,9 @@ const OFFICIAL_VENDORS = OFFICIAL_CATALOG.vendors;
    那份数据是顺序的唯一来源，客户端内嵌的 MODEL_MANUFACTURERS 与目录分组都必须跟着它。 */
 const AA_VENDOR_ORDER = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'vendor-intelligence-order.json'), 'utf8'))
 	.map((one) => one.vendorId);
+assert.deepStrictEqual(AA_VENDOR_ORDER, [
+	'anthropic', 'openai', 'google', 'minimax', 'moonshot', 'muse', 'alibaba', 'zhipu', 'deepseek', 'xai', 'xiaomi'
+], 'AA 厂商顺序 2026-12-17 重排：DeepSeek 第 9，xAI 第 10');
 const OFFICIAL_NAMES = [];
 	/* 名字顺序按 AA 厂商顺序展开（= 内嵌 MODEL_PRESENTATION 的键序）：
 	   「恢复默认」的 modelOrder 就是按目录键序追加的，顺序期望必须同源 */
@@ -1349,7 +1352,7 @@ api.setConfig({ models: referenceModels, modelOrder: Object.keys(api.DEFAULT_PRI
 		}
 	};
 	store2.set(CONFIG_KEY, JSON.stringify({
-		version: 5, priceVersion: api.PRICE_VERSION, catalogResetVersion: 1, enabled: true, wrap: false,
+		version: 5, priceVersion: api.PRICE_VERSION, catalogResetVersion: 2, enabled: true, wrap: false,
 		segments: MESSY_SEGMENTS.slice(), hidden: ['counts'],
 		/* `currency` 只是"新增条目的默认币种"；官方顺序那个键**故意排在自建键后面**，验恢复默认会覆盖它 */
 		currency: 'USD', contextMeter: false,
@@ -2331,7 +2334,8 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 
 	/* ②e v11 补播（2026-12-17）：3.1.1 老用户 priceVersion=10 的价格库自动补上 13 个 Qwen 主模型；
 	   旧三项 qwen4-max / qwen3.8-flash / qwen3.8-27b 与用户改过的价 / 倍率 / 币种逐字段不动。 */
-	const v11New = OFFICIAL_VENDORS.filter((one) => one.id === 'alibaba')[0].models.slice(3).map((one) => one.name);
+	const v11New = ['qwen3.8-max', 'qwen3.8-2.4t-a95b', 'qwen4-35b-a3b', 'qwen3.7-max', 'qwen3.6-27b', 'qwen3.6-35b-a3b',
+		'qwen3.7-plus', 'qwen3.7-flash', 'qwen3.6-plus', 'qwen3.6-flash', 'qwen3.5-omni-plus', 'qwen3.5-omni-flash', 'qwen3.8-omni-flash'];
 	const v11Book = {};
 	OFFICIAL_VENDORS.forEach((vendor) => {
 		vendor.models.forEach((model) => {
@@ -2346,7 +2350,7 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 		base: { currency: 'CNY', peak: { input: 1.5, cacheRead: null, cacheWrite: null, output: 4.5 }, offPeak: { input: 1.5, cacheRead: null, cacheWrite: null, output: 4.5 } }
 	};
 	const storeV11 = new Map([[CONFIG_KEY, JSON.stringify({
-		version: 6, priceVersion: 10, catalogResetVersion: 1, currency: 'CNY', models: v11Book,
+		version: 6, priceVersion: 10, catalogResetVersion: 2, currency: 'CNY', models: v11Book,
 		modelOrder: Object.keys(v11Book), holidayDays: []
 	})]]);
 	let capturedV11 = null;
@@ -3643,7 +3647,4 @@ assert.strictEqual(textOf(quietTree).indexOf('更新节假峰谷'), -1, '设置�
 assert.strictEqual(textOf(quietTree).indexOf('已写入'), -1, '设置页不再出现节假日状态文案');
 console.log('节假日：设置页按钮与状态文案已删除（改为每年 12/31 自动更新）');
 console.log('\nALL CHECKS PASSED');
-
-
-
 

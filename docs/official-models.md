@@ -25,8 +25,8 @@
 | 6 | Meta | `muse` | 2 | https://dev.meta.ai/docs/pricing-rate-limits |
 | 7 | Alibaba | `alibaba` | 16 | https://help.aliyun.com/zh/model-studio/model-pricing |
 | 8 | Zhipu | `zhipu` | 4 | https://docs.bigmodel.cn/cn/guide/start/pricing |
-| 9 | xAI | `xai` | 1 | https://docs.x.ai/docs/pricing |
-| 10 | DeepSeek | `deepseek` | 2 | https://api-docs.deepseek.com/quick_start/pricing/ |
+| 9 | DeepSeek | `deepseek` | 2 | https://api-docs.deepseek.com/quick_start/pricing/ |
+| 10 | xAI | `xai` | 1 | https://docs.x.ai/docs/pricing |
 | 11 | Xiaomi | `xiaomi` | 3 | https://mimo.mi.com/static/docs/price/pay-as-you-go.md |
 
 ## 1. Anthropic
@@ -101,11 +101,11 @@
 | 模型（API 名） | 档位 | 币种 | input | cacheRead | cacheWrite | output | 备注 | 核实日期 | 来源 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `qwen4-max` | 常规 | CNY | 10 | 0.5 | 20 | 30 |  | 2026-12-13 | https://www.qianwenai.com/models/qwen4-max |
+| `qwen3.8-max` | 常规 | CNY | 12 | 1.5 | 15 | 36 | 隐式缓存命中 1.5（显式命中 1.0），显式缓存创建 5m 档 15；Batch File 6/18。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-8-max |
+| `qwen4-35b-a3b` | 常规 | CNY | 0.4 | 0.02 | 0.5 | 2.4 | 显式/隐式缓存命中均 0.02；显式缓存创建 5m 档 0.5，1h 档 0.8。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen4-35b-a3b |
 | `qwen3.8-flash` | 常规 | CNY | 0.8 | — | — | 2.7 | 华北2（北京）。单次请求输入 0<Token≤1M。非思考与思考模式同价。上下文缓存“享有折扣”但未公布具体单价。Batch 调用的输入输出均按 50% 计费。 | 2026-11-04 | https://help.aliyun.com/zh/model-studio/model-pricing |
 | `qwen3.8-27b` | 常规 | CNY | 3 | — | — | 12 | 华北2（北京）。单次请求输入 0<Token≤1M。新加坡/国际地域的输入为 3.646、输出为 21.875（元/百万 tokens）。上下文缓存折扣未公布单价。 | 2026-11-04 | https://help.aliyun.com/zh/model-studio/model-pricing |
-| `qwen3.8-max` | 常规 | CNY | 12 | 1.5 | 15 | 36 | 隐式缓存命中 1.5（显式命中 1.0），显式缓存创建 5m 档 15；Batch File 6/18。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-8-max |
 | `qwen3.8-2.4t-a95b` | 常规 | CNY | 12 | 1.5 | 15 | 36 | 隐式缓存命中 1.5（显式命中 1.0），显式缓存创建 15；仅文本输入。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-8-2-4t-a95b |
-| `qwen4-35b-a3b` | 常规 | CNY | 0.4 | 0.02 | 0.5 | 2.4 | 显式/隐式缓存命中均 0.02；显式缓存创建 5m 档 0.5，1h 档 0.8。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen4-35b-a3b |
 | `qwen3.7-max` | 常规 | CNY | 12 | 2.4 | 15 | 36 | 隐式缓存命中 2.4（显式命中 1.2），显式缓存创建 15；未列入下线计划。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-7-max |
 | `qwen3.6-27b` | 常规 | CNY | 3 | — | — | 18 | 不支持缓存；仅 0<Token≤256K 单档。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-6-27b |
 | `qwen3.6-35b-a3b` | 常规 | CNY | 1.8 | — | — | 10.8 | 不支持缓存；仅 0<Token≤256K 单档。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-6-35b-a3b |
@@ -128,16 +128,7 @@
 | `GLM-5.3-FlashX` | 常规 | CNY | 2 | 0.57 | 0 | 7 | 缓存存储限时免费。支持图片/视频/文件/文本输入。 | 2026-11-04 | https://docs.bigmodel.cn/cn/guide/start/pricing |
 | `GLM-5.3-Flash` | 常规 | CNY | 0.8 | 0.23 | 0 | 2.8 | 缓存存储限时免费。支持图片/视频/文件/文本输入。 | 2026-11-04 | https://docs.bigmodel.cn/cn/guide/start/pricing |
 
-## 9. xAI
-
-官方来源为 <https://docs.x.ai/docs/pricing>。保留条目为 Grok 4.7，共 1 条。仅收录 Text API 文本模型。Imagine/Voice/Tools 按张、按秒、按次计价，未收录。
-
-| 模型（API 名） | 档位 | 币种 | input | cacheRead | cacheWrite | output | 备注 | 核实日期 | 来源 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `grok-4.7` | 常规 | USD | 2 | 0.5 | — | 6 | 短上下文价适用于 prompt 小于 200k tokens 的请求，prompt 达到 200k tokens 时整单按超长上下文行计费。缓存写入不收费。Batch 8 折。Priority 2x。US 区域端点 1.1x。上下文 500k。 | 2026-11-04 | https://docs.x.ai/docs/pricing |
-| `grok-4.7` | 超长上下文（prompt >= 200k tokens） | USD | 4 | 1 | — | 12 |  | 2026-11-04 | https://docs.x.ai/docs/pricing |
-
-## 10. DeepSeek
+## 9. DeepSeek
 
 官方来源为 <https://api-docs.deepseek.com/quick_start/pricing/>。保留条目为 deepseek-flash、deepseek-v4-pro，共 2 条。
 
@@ -147,6 +138,15 @@
 | `deepseek-flash` | 谷时 | USD | 0.15 | 0.003 | — | 0.6 |  | 2026-11-04 | https://api-docs.deepseek.com/quick_start/pricing/ |
 | `deepseek-v4-pro` | 峰时 | USD | 1.32 | 0.044 | — | 3.96 | 官网只列 cache hit / cache miss / output 三项，无独立缓存写入价。错峰价为峰时价 50%。峰时为 UTC 周一至周五 01:00-04:00、06:00-10:00，中国法定节假日除外。cache miss 输入价即 input。 | 2026-11-04 | https://api-docs.deepseek.com/quick_start/pricing/ |
 | `deepseek-v4-pro` | 谷时 | USD | 0.66 | 0.022 | — | 1.98 |  | 2026-11-04 | https://api-docs.deepseek.com/quick_start/pricing/ |
+
+## 10. xAI
+
+官方来源为 <https://docs.x.ai/docs/pricing>。保留条目为 Grok 4.7，共 1 条。仅收录 Text API 文本模型。Imagine/Voice/Tools 按张、按秒、按次计价，未收录。
+
+| 模型（API 名） | 档位 | 币种 | input | cacheRead | cacheWrite | output | 备注 | 核实日期 | 来源 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `grok-4.7` | 常规 | USD | 2 | 0.5 | — | 6 | 短上下文价适用于 prompt 小于 200k tokens 的请求，prompt 达到 200k tokens 时整单按超长上下文行计费。缓存写入不收费。Batch 8 折。Priority 2x。US 区域端点 1.1x。上下文 500k。 | 2026-11-04 | https://docs.x.ai/docs/pricing |
+| `grok-4.7` | 超长上下文（prompt >= 200k tokens） | USD | 4 | 1 | — | 12 |  | 2026-11-04 | https://docs.x.ai/docs/pricing |
 
 ## 11. Xiaomi
 

@@ -484,22 +484,22 @@ async function main() {
 
     const magpieMark = fetched.length;
     await hit(handler, API + '/balance?provider=Magpie&model=' + encodeURIComponent(modelChannel) + '&force=1');
-    /* 3.1.2 起 queryMagpieBalance 会查三个端点（/v1/magpie/quotas + /v1/models + /v1/magpie/accounts），多 3 次 fetch；
+    /* 3.1.2 起 queryMagpieBalance 会查四个端点（/v1/magpie/quotas + /v1/models + /v1/magpie/accounts + /v1/magpie/usage/requests?limit=20），多 4 次 fetch；
    这里钉住「不按模型名回退到单条 channel」，而不是旧的 4 次总数。 */
-assert.equal(fetched.length, magpieMark + 3, 'Magpie 走 quotas + models + accounts 三个端点，不按模型名回退');
+assert.equal(fetched.length, magpieMark + 4, 'Magpie 走 quotas + models + accounts + usage/requests 四个端点，不按模型名回退');
 
-    /* Magpie 与未知 provider 每次只探测 Magpie 的 quotas + models + accounts 三个端点（3 次 fetch），
+    /* Magpie 与未知 provider 每次只探测 Magpie 的 quotas + models + accounts + usage/requests 四个端点（4 次 fetch），
        绝不按模型名回退到单条 relay channel。 */
     const magpieOnlyMark = fetched.length;
     await hit(handler, API + '/balance?provider=Magpie&model=fee-model&force=1');
-    assert.equal(fetched.length, magpieOnlyMark + 3, 'Magpie 只查 quotas + models + accounts');
+    assert.equal(fetched.length, magpieOnlyMark + 4, 'Magpie 只查 quotas + models + accounts + usage/requests');
     const unknownMark = fetched.length;
     await hit(handler, API + '/balance?provider=unconfigured-provider&model=deepseek-flash&force=1');
-    assert.equal(fetched.length, unknownMark + 3, 'unknown provider 只探测 Magpie 三个端点');
+    assert.equal(fetched.length, unknownMark + 4, 'unknown provider 只探测 Magpie 四个端点');
     const suffixMark = fetched.length;
     await hit(handler, API + '/balance?provider=' + encodeURIComponent(PROVIDER_A + '-suffix')
       + '&model=fee-model&force=1');
-    assert.equal(fetched.length, suffixMark + 3, 'provider 名后缀不精确命中 relay，只探测 Magpie 三个端点');
+    assert.equal(fetched.length, suffixMark + 4, 'provider 名后缀不精确命中 relay，只探测 Magpie 四个端点');
   } finally {
     globalThis.fetch = realFetch;
   }

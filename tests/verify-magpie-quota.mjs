@@ -17,7 +17,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   adaptersFor,
-  magpieModelProvider, magpieModelPrefix, magpieModelQuotaProvider, magpieBalanceOf,
+  magpieModelProvider, magpieModelPrefix, magpieModelQuotaProvider, magpieRecentProvider, magpieBalanceOf,
   magpieAccountFromRoute, magpieParseMoney, magpieQuotaEntries, magpieFilterActiveQuotas,
 } from '../lib/balance-api.js'
 import {
@@ -320,6 +320,26 @@ check('模型 work/codex/gpt-6-luna → quotas provider work/codex（通用最�
   assert.equal(magpieModelQuotaProvider(quotas, 'work/codex/gpt-6-luna'), 'work/codex')
   assert.equal(magpieModelQuotaProvider(quotas, 'nope/x'), null)
   assert.equal(magpieModelQuotaProvider(quotas, 'work/codex/gpt-6-luna/extra'), 'work/codex')
+})
+
+check('magpieRecentProvider：最新在前取第一条 req 匹配的成功行（忽略大小写、失败行跳过、缺 status 可接受）', () => {
+  const data = { rows: [
+    { req: 'group/deepseek-flash', provider: 'stale-fail', status: 500 },
+    { req: 'GROUP/DeepSeek-Flash', provider: 'workbuddy', status: 200, providerAccount: 'B1' },
+    { req: 'group/deepseek-flash', provider: 'older', status: 200 },
+  ] }
+  assert.equal(magpieRecentProvider(data, 'group/deepseek-flash'), 'workbuddy')
+  assert.equal(magpieRecentProvider([{ req: 'group/deepseek-flash', provider: 'newest', status: 201 }], 'group/deepseek-flash'), 'newest', '数组形也接受')
+  assert.equal(magpieRecentProvider({ rows: [{ req: 'x', provider: 'nostatus' }] }, 'x'), 'nostatus', '缺 status 视为可接受')
+})
+
+check('magpieRecentProvider：无匹配 / 空值 / 坏形状 → null', () => {
+  assert.equal(magpieRecentProvider({ rows: [{ req: 'other', provider: 'x' }] }, 'group/deepseek-flash'), null)
+  assert.equal(magpieRecentProvider(null, 'x'), null)
+  assert.equal(magpieRecentProvider({ rows: 'bad' }, 'x'), null)
+  assert.equal(magpieRecentProvider({ rows: [{ req: 'x', provider: ' ' }] }, 'x'), null)
+  assert.equal(magpieRecentProvider({ rows: [{ req: 'x', provider: 'y', status: 404 }] }, 'x'), null)
+  assert.equal(magpieRecentProvider({ rows: [] }, ''), null)
 })
 
 check('orbi 别名：magpieQuotaEntries 能命中 quotas 里的 orbis', () => {
@@ -854,6 +874,7 @@ let relayNoMagpie = null
     }
     if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
     if (text.indexOf('/v1/models') >= 0) return reply({ data: [] })
+    if (text.indexOf('/v1/magpie/usage/requests') >= 0) return reply({ rows: [] })
     return directFail(url)
   }
   try {
@@ -866,6 +887,7 @@ let relayNoMagpie = null
       if (text.indexOf('/v1/magpie/accounts') >= 0) return reply({ data: [] })
       if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
       if (text.indexOf('/v1/models') >= 0) return reply({ data: [] })
+      if (text.indexOf('/v1/magpie/usage/requests') >= 0) return reply({ rows: [] })
       return directFail(url)
     }
     try {
@@ -911,6 +933,16 @@ async function callBalanceAs(provider, model, handler) {
   }
 }
 
+async function callBalanceSession(provider, model, session, handler) {
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = handler
+  try {
+    return await queryBalanceForTest(ctx, false, provider, model, null, session)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+}
+
 const GOOD_QUOTAS = {
   data: [{
     provider: 'workbuddy', name: 'WorkBuddy', kind: 'subscription', user: 'A',
@@ -927,6 +959,7 @@ const okValue = await callBalance('group/x', async (url) => {
   }
   if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
   if (text.indexOf('/v1/models') >= 0) return reply({ data: [{ id: 'group/x', owned_by: 'workbuddy' }] })
+  if (text.indexOf('/v1/magpie/usage/requests') >= 0) return reply({ rows: [] })
   throw new Error('unexpected url ' + text)
 })
 check('queryMagpieBalance 正常：ok / isCredits / upstream workbuddy / total 60', () => {
@@ -947,6 +980,7 @@ const orbiValue = await callBalanceAs('orbi', 'orbi/unknown-model', async (url) 
   }
   if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
   if (text.indexOf('/v1/models') >= 0) return reply({ data: [] })
+  if (text.indexOf('/v1/magpie/usage/requests') >= 0) return reply({ rows: [] })
   throw new Error('unexpected url ' + text)
 })
 check('queryBalance：provider=orbi 经 providerHint 命中 quotas 里的 orbis', () => {
@@ -977,6 +1011,7 @@ const unknownValue = await callBalance('foo', async (url) => {
   }
   if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
   if (text.indexOf('/v1/models') >= 0) return reply({ error: 'boom' }, 500)
+  if (text.indexOf('/v1/magpie/usage/requests') >= 0) return reply({ rows: [] })
   throw new Error('unexpected url ' + text)
 })
 check('queryMagpieBalance models 500 + 模型无前缀：magpie-unknown-model', () => {
@@ -1011,6 +1046,7 @@ const filteredValue = await callBalance('group/x', async (url) => {
   if (text.indexOf('/v1/magpie/accounts') >= 0) return reply(ACTIVE_ACCOUNTS)
   if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
   if (text.indexOf('/v1/models') >= 0) return reply({ data: [{ id: 'group/x', owned_by: 'workbuddy' }] })
+  if (text.indexOf('/v1/magpie/usage/requests') >= 0) return reply({ rows: [] })
   throw new Error('unexpected url ' + text)
 })
 check('queryMagpieBalance 停用账号过滤：请求 accounts，total/rewards 只含启用账号', () => {
@@ -1034,6 +1070,7 @@ for (const [name, accountsReply] of [
     if (text.indexOf('/v1/magpie/accounts') >= 0) return await accountsReply()
     if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
     if (text.indexOf('/v1/models') >= 0) return reply({ data: [{ id: 'group/x', owned_by: 'workbuddy' }] })
+    if (text.indexOf('/v1/magpie/usage/requests') >= 0) return reply({ rows: [] })
     throw new Error('unexpected url ' + text)
   })
   check('queryMagpieBalance accounts ' + name + '：旧行为回退（含停用账号合计）', () => {
@@ -1059,6 +1096,7 @@ const disabledValue = await callBalance('zcode/glm', async (url) => {
   }
   if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
   if (text.indexOf('/v1/models') >= 0) return reply({ data: [{ id: 'zcode/glm', owned_by: 'zcode' }] })
+  if (text.indexOf('/v1/magpie/usage/requests') >= 0) return reply({ rows: [] })
   throw new Error('unexpected url ' + text)
 })
 check('queryMagpieBalance 全部停用：仍按完整 quotas 识别 provider，返回 magpie-no-active-accounts', () => {
@@ -1092,6 +1130,7 @@ const mixedCall = (model, ownedBy) => callBalance(model, async (url) => {
   if (text.indexOf('/v1/magpie/accounts') >= 0) return reply(MIXED_ACCOUNTS)
   if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
   if (text.indexOf('/v1/models') >= 0) return reply({ data: [{ id: model, owned_by: ownedBy }] })
+  if (text.indexOf('/v1/magpie/usage/requests') >= 0) return reply({ rows: [] })
   throw new Error('unexpected url ' + text)
 })
 const mixedOrbis = await mixedCall('orbi/x', 'orbis')
@@ -1122,12 +1161,104 @@ const orbisOffValue = await callBalance('orbis/x', async (url) => {
   }
   if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
   if (text.indexOf('/v1/models') >= 0) return reply({ data: [{ id: 'orbis/x', owned_by: 'orbis' }] })
+  if (text.indexOf('/v1/magpie/usage/requests') >= 0) return reply({ rows: [] })
   throw new Error('unexpected url ' + text)
 })
 check('queryMagpieBalance provider 级条目全停用：不误保留，返回 magpie-no-active-accounts', () => {
   assert.equal(orbisOffValue.ok, false)
   assert.equal(orbisOffValue.reason, 'magpie-no-active-accounts')
   assert.equal(orbisOffValue.upstream, 'orbis')
+})
+
+/* j. 最近成功请求的 provider 动态跟随：owned_by=workbuddy-ai 但最近成功行说 provider=workbuddy → 覆盖为 workbuddy。 */
+const RECENT_QUOTAS = {
+  data: [
+    {
+      provider: 'workbuddy-ai', name: 'WorkBuddy AI', kind: 'subscription', user: 'AI-1',
+      windows: [{ name: 'Total credits', used: 90, remaining: 10, amount: 90, limit: 100, unit: 'credits' }],
+    },
+    {
+      provider: 'workbuddy', name: 'WorkBuddy', kind: 'subscription', user: 'B1',
+      windows: [{ name: 'Total credits', used: 20, remaining: 80, amount: 20, limit: 100, unit: 'credits' }],
+    },
+  ],
+}
+const RECENT_ACCOUNTS = { data: [
+  { on: true, provider: 'workbuddy-ai', label: 'AI-1' },
+  { on: true, provider: 'workbuddy', label: 'B1' },
+] }
+const recentCall = (usage) => callBalance('group/deepseek-flash', async (url) => {
+  const text = String(url)
+  if (text.indexOf('/v1/magpie/quotas') >= 0) return reply(RECENT_QUOTAS)
+  if (text.indexOf('/v1/magpie/accounts') >= 0) return reply(RECENT_ACCOUNTS)
+  if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
+  if (text.indexOf('/v1/models') >= 0) return reply({ data: [{ id: 'group/deepseek-flash', owned_by: 'workbuddy-ai' }] })
+  if (text.indexOf('/v1/magpie/usage/requests') >= 0) return reply(usage)
+  throw new Error('unexpected url ' + text)
+})
+const recentValue = await recentCall({ rows: [
+  { req: 'group/deepseek-flash', provider: 'stale-fail', status: 500 },
+  { req: 'GROUP/DEEPSEEK-FLASH', provider: 'workbuddy', status: 200 },
+  { req: 'group/deepseek-flash', provider: 'workbuddy-ai', status: 200 },
+] })
+check('queryMagpieBalance 最近成功请求 provider=workbuddy 覆盖 owned_by=workbuddy-ai：upstream/rewards 只 workbuddy', () => {
+  assert.equal(recentValue.ok, true)
+  assert.equal(recentValue.upstream, 'workbuddy')
+  assert.equal(recentValue.total, '80')
+  assert.equal(recentValue.rewards.length, 1)
+  assert.ok(recentValue.rewards[0].name.indexOf('B1') === 0)
+  assert.ok(recentValue.rewards[0].name.indexOf('workbuddy') !== -1)
+})
+
+const recentDownValue = await callBalance('group/deepseek-flash', async (url) => {
+  const text = String(url)
+  if (text.indexOf('/v1/magpie/quotas') >= 0) return reply(RECENT_QUOTAS)
+  if (text.indexOf('/v1/magpie/accounts') >= 0) return reply(RECENT_ACCOUNTS)
+  if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
+  if (text.indexOf('/v1/models') >= 0) return reply({ data: [{ id: 'group/deepseek-flash', owned_by: 'workbuddy-ai' }] })
+  if (text.indexOf('/v1/magpie/usage/requests') >= 0) return reply({}, 500)
+  throw new Error('unexpected url ' + text)
+})
+check('queryMagpieBalance usage 请求失败 → 回退 owned_by workbuddy-ai', () => {
+  assert.equal(recentDownValue.ok, true)
+  assert.equal(recentDownValue.upstream, 'workbuddy-ai')
+  assert.equal(recentDownValue.total, '10')
+})
+
+const recentNoMatchValue = await recentCall({ rows: [{ req: 'other', provider: 'workbuddy', status: 200 }] })
+check('queryMagpieBalance recent 无匹配 → 回退 owned_by workbuddy-ai', () => {
+  assert.equal(recentNoMatchValue.ok, true)
+  assert.equal(recentNoMatchValue.upstream, 'workbuddy-ai')
+  assert.equal(recentNoMatchValue.total, '10')
+})
+
+const recentGhostValue = await recentCall({ rows: [{ req: 'group/deepseek-flash', provider: 'ghost', status: 200 }] })
+check('queryMagpieBalance recent provider 不在 quotas → 不覆盖 owned_by', () => {
+  assert.equal(recentGhostValue.ok, true)
+  assert.equal(recentGhostValue.upstream, 'workbuddy-ai')
+})
+
+const RECENT_ACCOUNT_QUOTAS = { data: [
+  { provider: 'workbuddy', name: 'WorkBuddy', kind: 'subscription', user: 'B1',
+    windows: [{ name: 'Total credits', used: 10, remaining: 90, amount: 10, limit: 100, unit: 'credits' }] },
+  { provider: 'workbuddy', name: 'WorkBuddy', kind: 'subscription', user: 'B2',
+    windows: [{ name: 'Total credits', used: 30, remaining: 70, amount: 30, limit: 100, unit: 'credits' }] },
+] }
+const recentAccountValue = await callBalanceSession('magpie', 'group/deepseek-flash', 'sess-recent-account', async (url) => {
+  const text = String(url)
+  if (text.indexOf('/v1/magpie/quotas') >= 0) return reply(RECENT_ACCOUNT_QUOTAS)
+  if (text.indexOf('/v1/magpie/accounts') >= 0) return reply({ data: [] })
+  if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: { providerAccount: 'B2' } })
+  if (text.indexOf('/v1/models') >= 0) return reply({ data: [{ id: 'group/deepseek-flash', owned_by: 'workbuddy' }] })
+  if (text.indexOf('/v1/magpie/usage/requests') >= 0) {
+    return reply({ rows: [{ req: 'group/deepseek-flash', provider: 'workbuddy', status: 200, providerAccount: 'B1' }] })
+  }
+  throw new Error('unexpected url ' + text)
+})
+check('queryMagpieBalance 不由最近行 providerAccount 绑账号：账号仍取会话 route B2', () => {
+  assert.equal(recentAccountValue.ok, true)
+  assert.equal(recentAccountValue.account, 'B2')
+  assert.equal(recentAccountValue.total, '70')
 })
 
 /* ---------------------------------------------------------------- ③ 静态接线 */
@@ -1147,6 +1278,8 @@ check('index 存在 magpie 专用分支并读取 quotas', () => {
   assert.ok(indexText.includes('queryMagpieBalance'))
   assert.ok(indexText.includes('/v1/magpie/quotas'))
   assert.ok(indexText.includes('/v1/magpie/accounts'), '余额查询要同时读取 accounts 以过滤停用账号')
+  assert.ok(indexText.includes('/v1/magpie/usage/requests'), '余额查询要同时读取 usage/requests 找最近成功 provider')
+  assert.ok(indexText.includes('magpieRecentProvider'))
   assert.ok(indexText.includes("source: 'magpie-quotas'"))
 })
 
