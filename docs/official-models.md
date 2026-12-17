@@ -1,6 +1,6 @@
-# 官方模型价格参考（3.1.1，数据快照 2026-12-13）
+# 官方模型价格参考（3.1.2，数据快照 2026-12-17）
 
-本表列出插件 3.1.1 的默认单价和厂商公布的额外计价条件，覆盖 11 家厂商共 35 款模型。厂商名称采用插件界面的英文短名，厂商顺序与厂商内顺序都和价格库默认顺序相同。机器可读版本见 [official-models.json](official-models.json)，厂商默认排序依据见 [vendor-intelligence-order.md](vendor-intelligence-order.md)。
+本表列出插件 3.1.2 的默认单价和厂商公布的额外计价条件，覆盖 11 家厂商共 48 款模型。厂商名称采用插件界面的英文短名，厂商顺序与厂商内顺序都和价格库默认顺序相同。机器可读版本见 [official-models.json](official-models.json)，厂商默认排序依据见 [vendor-intelligence-order.md](vendor-intelligence-order.md)。
 
 ## 读表说明
 
@@ -8,9 +8,9 @@
 - input 为缓存未命中的输入价，cacheRead 为缓存命中价，cacheWrite 为缓存写入价，output 为输出价。
 - `—` 表示该字段没有可用单价，插件不对该项自动计费。
 - 个别型号 `—` 的原因写在备注或厂商说明里。
-- 档位为「常规」的行是单档价。峰谷两档的型号按峰时与谷时各列一行，错峰价见谷时行。
-- 超长上下文行和备注里的批量折扣、加速倍率、其他缓存时长仅供查阅。插件默认使用表中常规价或峰谷价，不会按上下文长度自动切换价格。
-- 核实日期是该行价格在官方页面核对的日期。本目录数据的快照日期为 2026-12-13。
+- 档位为「常规」的行是插件默认采用的单档价；阶梯/多模态模型按备注里的默认档取一个档。峰谷两档的型号按峰时与谷时各列一行，错峰价见谷时行。
+- 超长上下文行和备注里的批量折扣、加速倍率、其他缓存时长仅供查阅。阶梯价按表中备注默认档，插件默认使用表中常规价或峰谷价，不按上下文长度自动切换价格。
+- 核实日期是该行价格在官方页面核对的日期。本目录数据的快照日期为 2026-12-17。
 - 标注「推定」的字段依据同价声明换算，具体依据见该行备注。
 
 ## 厂商汇总
@@ -23,7 +23,7 @@
 | 4 | MiniMax | `minimax` | 1 | https://platform.minimax.cn/docs/pricing/overview |
 | 5 | Moonshot | `moonshot` | 3 | https://platform.moonshot.cn/docs/pricing |
 | 6 | Meta | `muse` | 2 | https://dev.meta.ai/docs/pricing-rate-limits |
-| 7 | Alibaba | `alibaba` | 3 | https://help.aliyun.com/zh/model-studio/model-pricing |
+| 7 | Alibaba | `alibaba` | 16 | https://help.aliyun.com/zh/model-studio/model-pricing |
 | 8 | Zhipu | `zhipu` | 4 | https://docs.bigmodel.cn/cn/guide/start/pricing |
 | 9 | xAI | `xai` | 1 | https://docs.x.ai/docs/pricing |
 | 10 | DeepSeek | `deepseek` | 2 | https://api-docs.deepseek.com/quick_start/pricing/ |
@@ -96,13 +96,26 @@
 
 ## 7. Alibaba
 
-官方来源为 <https://help.aliyun.com/zh/model-studio/model-pricing>。保留条目为 Qwen4-Max、qwen3.8-flash、qwen3.8-27b，共 3 条。
+官方来源为 <https://help.aliyun.com/zh/model-studio/model-pricing>。保留条目为 Qwen4-Max、qwen3.8-flash、qwen3.8-27b 及 13 条在售无下线公告的 Qwen 通用文本与全模态主模型，共 16 条。
 
 | 模型（API 名） | 档位 | 币种 | input | cacheRead | cacheWrite | output | 备注 | 核实日期 | 来源 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `qwen4-max` | 常规 | CNY | 10 | 0.5 | 20 | 30 |  | 2026-12-13 | https://www.qianwenai.com/models/qwen4-max |
 | `qwen3.8-flash` | 常规 | CNY | 0.8 | — | — | 2.7 | 华北2（北京）。单次请求输入 0<Token≤1M。非思考与思考模式同价。上下文缓存“享有折扣”但未公布具体单价。Batch 调用的输入输出均按 50% 计费。 | 2026-11-04 | https://help.aliyun.com/zh/model-studio/model-pricing |
 | `qwen3.8-27b` | 常规 | CNY | 3 | — | — | 12 | 华北2（北京）。单次请求输入 0<Token≤1M。新加坡/国际地域的输入为 3.646、输出为 21.875（元/百万 tokens）。上下文缓存折扣未公布单价。 | 2026-11-04 | https://help.aliyun.com/zh/model-studio/model-pricing |
+| `qwen3.8-max` | 常规 | CNY | 12 | 1.5 | 15 | 36 | 隐式缓存命中 1.5（显式命中 1.0），显式缓存创建 5m 档 15；Batch File 6/18。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-8-max |
+| `qwen3.8-2.4t-a95b` | 常规 | CNY | 12 | 1.5 | 15 | 36 | 隐式缓存命中 1.5（显式命中 1.0），显式缓存创建 15；仅文本输入。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-8-2-4t-a95b |
+| `qwen4-35b-a3b` | 常规 | CNY | 0.4 | 0.02 | 0.5 | 2.4 | 显式/隐式缓存命中均 0.02；显式缓存创建 5m 档 0.5，1h 档 0.8。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen4-35b-a3b |
+| `qwen3.7-max` | 常规 | CNY | 12 | 2.4 | 15 | 36 | 隐式缓存命中 2.4（显式命中 1.2），显式缓存创建 15；未列入下线计划。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-7-max |
+| `qwen3.6-27b` | 常规 | CNY | 3 | — | — | 18 | 不支持缓存；仅 0<Token≤256K 单档。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-6-27b |
+| `qwen3.6-35b-a3b` | 常规 | CNY | 1.8 | — | — | 10.8 | 不支持缓存；仅 0<Token≤256K 单档。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-6-35b-a3b |
+| `qwen3.7-plus` | 常规 | CNY | 2 | 0.4 | 2.5 | 8 | 默认取 0<Token≤256K 档（显式命中 0.2）；256K<Token≤1M 档 6/1.2/7.5/24（显式命中 0.6）。非思考/思考同价；限时 8 折活动价未计入。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-7-plus |
+| `qwen3.7-flash` | 常规 | CNY | 0.6 | 0.12 | 0.75 | 2.4 | 默认取 32K<Token≤256K 档（显式命中 0.06）；0<Token≤32K 档 0.2/0.04/0.25/0.8（显式命中 0.02），256K<Token≤1M 档 1.2/0.24/1.5/4.8（显式命中 0.12）。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-7-flash |
+| `qwen3.6-plus` | 常规 | CNY | 2 | 0.2 | 2.5 | 12 | 默认取 0<Token≤256K 档；256K<Token≤1M 档 8/0.8/10/48。仅显式缓存。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-6-plus |
+| `qwen3.6-flash` | 常规 | CNY | 1.2 | 0.12 | 1.5 | 7.2 | 默认取 0<Token≤256K 档；256K<Token≤1M 档 4.8/0.48/6/28.8。仅显式缓存。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-6-flash |
+| `qwen3.5-omni-plus` | 常规 | CNY | 7 | — | — | 40 | 默认取文本/图片/视频输入 7、文本输出 40；音频输入 53，文本+音频输出 213；不支持缓存；上下文 256K。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-5-omni-plus |
+| `qwen3.5-omni-flash` | 常规 | CNY | 2.2 | — | — | 13.3 | 默认取文本/图片/视频输入 2.2、文本输出 13.3；音频输入 18，文本+音频输出 72；不支持缓存；上下文 256K。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-5-omni-flash |
+| `qwen3.8-omni-flash` | 常规 | CNY | 0.8 | 0.1 | — | 2.7 | 输入文本/音频/图片/视频→仅文本；仅隐式缓存，命中 0.1；不支持显式缓存。音频输入按 7 token/秒计。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-8-omni-flash |
 
 ## 8. Zhipu
 

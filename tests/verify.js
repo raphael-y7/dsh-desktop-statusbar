@@ -1309,7 +1309,7 @@ assert.strictEqual(saved.currency, 'CNY', '恢复默认设置应恢复**默认�
 assert.strictEqual(saved.contextMeter, true, '恢复默认设置应恢复上下文占用开关');
 assert.deepStrictEqual(segmentNames(renderSettings()), factoryLabels, '恢复默认设置后设置页顺序应等于出厂顺序');
 console.log('恢复默认设置后：', saved.segments.join(' → '));
-/* task-10 起「恢复默认」会把官方目录 29 条全部加回；后面的价格卡用例继续按两条参考价基线跑，
+/* task-10 起「恢复默认」会把官方目录 48 条全部加回；后面的价格卡用例继续按两条参考价基线跑，
    这里把主 fixture 还原成迁移前的两条参考价（播种 / 找回的完整行为由后面的目录用例覆盖）。 */
 const referenceModels = {};
 Object.keys(api.DEFAULT_PRICES).forEach((name) => {
@@ -1992,7 +1992,7 @@ console.log('切币种按今日汇率换算：自建条目连同未保存的草�
 console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 
 /* task-10/16：官方模型默认全部加入价格表（v4 一次性播种），目录里直接显示价格卡；
-   不再有「点名字加入」；删除后「恢复默认」找回。数据源 docs/official-models.json（29 条 / 10 厂商，Kimi K3、Fable 5.2 与 GPT-6.2 已收录）。 */
+   不再有「点名字加入」；删除后「恢复默认」找回。数据源 docs/official-models.json（48 条 / 11 厂商，3.1.2 补 13 个 Qwen 主模型）。 */
 {
 	const catalogPlain = (value) => JSON.parse(JSON.stringify(value));
 	/* ① 内嵌目录必须与数据逐字段一致（含厂商顺序） */
@@ -2002,7 +2002,7 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 			catalogExpected[model.name] = { manufacturer: vendor.id, price: catalogPriceOf(model) };
 		});
 	});
-	assert.strictEqual(api.PRICE_VERSION, 10, '价格库迁移版本应为 10（v4 播种 / v5 清理 / v6 补播 / v7 基准价 / v8 补 Fable 5.2 / v10 补 GPT-6.2）');
+	assert.strictEqual(api.PRICE_VERSION, 11, '价格库迁移版本应为 11（v4 播种 / v5 清理 / v6 补播 / v7 基准价 / v8 补 Fable 5.2 / v10 补 GPT-6.2 / v11 补 13 个 Qwen 主模型）');
 	assert.deepStrictEqual(catalogPlain(api.MODEL_MANUFACTURERS), AA_VENDOR_ORDER,
 		'厂商顺序必须 = AA 智力指数顺序（docs/vendor-intelligence-order.json）');
 	assert.deepStrictEqual(catalogPlain(api.MODEL_MANUFACTURERS).slice().sort(), OFFICIAL_VENDORS.map((one) => one.id).sort(),
@@ -2076,7 +2076,7 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 	assert.strictEqual(normalizedOrder.indexOf('unknown'), -1, 'catalogOrder 丢弃未知项');
 	assert.strictEqual(normalizedOrder.filter((id) => id === 'zhipu').length, 1, 'catalogOrder 去重');
 	const seeded = api3.snapshot().models;
-	assert.strictEqual(api3.snapshot().priceVersion, 10, '迁移后价格库版本应为 10');
+	assert.strictEqual(api3.snapshot().priceVersion, 11, '迁移后价格库版本应为 11');
 	OFFICIAL_NAMES.forEach((name) => {
 		assert.ok(seeded[name] !== undefined, '官方模型应默认加入价格库：' + name);
 	});
@@ -2105,7 +2105,7 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 		'DEFAULT_PRICES 里的键沿用内嵌 CNY 参考价（与恢复默认一致）');
 
 
-	/* ②b v6 补播（老用户自动看到新模型）：priceVersion=5 的价格库（官方目录 29 条里缺 kimi-k3）
+	/* ②b v6 补播（老用户自动看到新模型）：priceVersion=5 的价格库（官方目录 48 条里缺 kimi-k3）
 	   迁移后自动补上 kimi-k3，已有条目（用户价 / feeMultiplier）一律不动，已下架模型不会被加回来。 */
 	const v6Book = {};
 	OFFICIAL_VENDORS.forEach((vendor) => {
@@ -2157,7 +2157,7 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 		throw new Error('unexpected require: ' + name);
 	}).__test;
 	const backfilled = api6.snapshot().models;
-	assert.strictEqual(api6.snapshot().priceVersion, 10, 'v5 → v10 迁移后版本号升到 10');
+	assert.strictEqual(api6.snapshot().priceVersion, 11, 'v5 → v11 迁移后版本号升到 11');
 	assert.deepStrictEqual(catalogPlain(backfilled['kimi-k3']), {
 		tiered: false, currency: 'CNY',
 		peak: { input: 20, cacheRead: 2, cacheWrite: 20, output: 100 },
@@ -2179,8 +2179,8 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 	}, 'v6 补播不动自建条目的语义字段（USD 条目保持 USD 原值）');
 	assert.strictEqual(backfilled['GLM-5.2'], undefined, 'v6 补播不会把已下架的官方模型加回来');
 	assert.deepStrictEqual(Object.keys(backfilled).sort(), OFFICIAL_NAMES.concat(['my-catalog-model']).sort(),
-		'v6 补播只补当前官方目录缺失项：29 条官方 + 1 条自建');
-	console.log('v6 补播：v5 价格库自动补上 kimi-k3（29 条），用户条目不动、已下架模型不回流');
+		'v6 补播只补当前官方目录缺失项：48 条官方 + 1 条自建');
+	console.log('v6 补播：v5 价格库自动补上 kimi-k3（48 条），用户条目不动、已下架模型不回流');
 
 	/* ②c v8 补播（2026-11-10）：老用户 priceVersion=7 的价格库自动补上 Claude Fable 5.2；
 	   用户已有条目（改过的价 / feeMultiplier）逐字段不动，已下架的旧模型不会被加回。 */
@@ -2240,7 +2240,7 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 	const fable52Price = catalogBookEntryOf(fable52);
 	/* normalizeModels 会把单档条目的 offPeak 补成 peak 副本（官网单档价）。 */
 	fable52Price.offPeak = Object.assign({}, fable52Price.peak);
-	assert.strictEqual(apiV8.snapshot().priceVersion, 10, 'v7 → v10 迁移后版本号升到 10');
+	assert.strictEqual(apiV8.snapshot().priceVersion, 11, 'v7 → v11 迁移后版本号升到 11');
 	assert.deepStrictEqual(catalogPlain(upgraded['claude-fable-5.2']), catalogPlain(fable52Price),
 		'v8 补播：老用户 priceVersion 7 自动出现 Claude Fable 5.2（官网价 + 基准价）');
 	assert.deepStrictEqual(catalogPlain(upgraded['claude-fable-5.1']), catalogPlain(v8Book['claude-fable-5.1']),
@@ -2307,7 +2307,7 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 		throw new Error('unexpected require: ' + name);
 	}).__test;
 	const upgraded10 = apiV10.snapshot().models;
-	assert.strictEqual(apiV10.snapshot().priceVersion, 10, 'v8 → v10 迁移后版本号升到 10');
+	assert.strictEqual(apiV10.snapshot().priceVersion, 11, 'v8 → v11 迁移后版本号升到 11');
 	const v10Astra = catalogBookEntryOf(OFFICIAL_VENDORS.filter((one) => one.id === 'openai')[0].models.filter((one) => one.name === 'gpt-6.2-astra')[0]);
 	/* normalizeModels 会把单档条目的 offPeak 补成 peak 副本（官网单档价）。 */
 	v10Astra.offPeak = Object.assign({}, v10Astra.peak);
@@ -2329,7 +2329,70 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 		'v10 补播后模型集合 = 全部官方目录（两条 6.2 补齐，其余不动）');
 	console.log('v10 补播：priceVersion 8 老用户自动出现 GPT-6.2 Astra/Sol，官网价正确、已有条目不被覆盖');
 
-	/* ③ 目录渲染：10 厂商按 AA 智力指数排序、每个官方模型直接是价格卡，没有可点名字 */
+	/* ②e v11 补播（2026-12-17）：3.1.1 老用户 priceVersion=10 的价格库自动补上 13 个 Qwen 主模型；
+	   旧三项 qwen4-max / qwen3.8-flash / qwen3.8-27b 与用户改过的价 / 倍率 / 币种逐字段不动。 */
+	const v11New = OFFICIAL_VENDORS.filter((one) => one.id === 'alibaba')[0].models.slice(3).map((one) => one.name);
+	const v11Book = {};
+	OFFICIAL_VENDORS.forEach((vendor) => {
+		vendor.models.forEach((model) => {
+			if (v11New.indexOf(model.name) !== -1) return;
+			v11Book[model.name] = catalogBookEntryOf(model);
+		});
+	});
+	v11Book['qwen3.8-flash'] = {
+		tiered: false, currency: 'CNY', feeConfigured: true, feeMultiplier: 3,
+		peak: { input: 1.5, cacheRead: null, cacheWrite: null, output: 4.5 },
+		offPeak: { input: 1.5, cacheRead: null, cacheWrite: null, output: 4.5 },
+		base: { currency: 'CNY', peak: { input: 1.5, cacheRead: null, cacheWrite: null, output: 4.5 }, offPeak: { input: 1.5, cacheRead: null, cacheWrite: null, output: 4.5 } }
+	};
+	const storeV11 = new Map([[CONFIG_KEY, JSON.stringify({
+		version: 6, priceVersion: 10, catalogResetVersion: 1, currency: 'CNY', models: v11Book,
+		modelOrder: Object.keys(v11Book), holidayDays: []
+	})]]);
+	let capturedV11 = null;
+	const windowV11 = Object.assign({}, fakeWindow, {
+		opened: [],
+		localStorage: {
+			getItem: (k) => (storeV11.has(k) ? storeV11.get(k) : null),
+			setItem: (k, v) => { storeV11.set(k, v); },
+			removeItem: (k) => { storeV11.delete(k); }
+		}
+	});
+	windowV11.__ModuleLoader__ = { load: (entry) => { capturedV11 = entry; } };
+	const sandboxV11 = {
+		window: windowV11,
+		document: {
+			querySelector: () => null,
+			createElement: () => ({ dataset: {}, style: {}, appendChild() {} }),
+			head: { appendChild() {} },
+			addEventListener: () => {}, removeEventListener: () => {}
+		},
+		console, Promise, Date, Math, JSON, Object, Array, Number, String, Boolean, Symbol, Set, Map, Error,
+		setTimeout: () => 0, clearTimeout: () => {}
+	};
+	sandboxV11.globalThis = sandboxV11;
+	vm.createContext(sandboxV11);
+	vm.runInContext(code, sandboxV11, { filename: 'client.js' });
+	const apiV11 = capturedV11.factory((name) => {
+		if (name === 'react') return reactStub;
+		throw new Error('unexpected require: ' + name);
+	}).__test;
+	const upgraded11 = apiV11.snapshot().models;
+	assert.strictEqual(apiV11.snapshot().priceVersion, 11, 'v10 → v11 迁移后版本号升到 11');
+	assert.deepStrictEqual(Object.keys(upgraded11).sort(), OFFICIAL_NAMES.slice().sort(),
+		'v11 补播后模型集合 = 全部官方目录（13 个 Qwen 补齐，其余不动）');
+	assert.strictEqual(upgraded11['qwen4-max'].peak.cacheWrite, 20, 'v11 补播不动旧 qwen4-max 的 cacheWrite 20');
+	assert.strictEqual(upgraded11['qwen3.8-27b'].peak.cacheRead, null, 'v11 补播不动旧 qwen3.8-27b 的 null 缓存');
+	assert.deepStrictEqual(catalogPlain(upgraded11['qwen3.8-flash']), catalogPlain(v11Book['qwen3.8-flash']),
+		'v11 补播不覆盖用户改过的 qwen3.8-flash（改价 + 倍率 + 币种）');
+	const v11Max = OFFICIAL_VENDORS.filter((one) => one.id === 'alibaba')[0].models.filter((one) => one.name === 'qwen3.8-max')[0];
+	const v11MaxEntry = catalogBookEntryOf(v11Max);
+	v11MaxEntry.offPeak = Object.assign({}, v11MaxEntry.peak);
+	assert.deepStrictEqual(catalogPlain(upgraded11['qwen3.8-max']), catalogPlain(v11MaxEntry),
+		'v11 补播：qwen3.8-max 官网价 12/1.5/15/36 正确');
+	console.log('v11 补播：priceVersion 10 老用户自动出现 13 个 Qwen 主模型，旧三项与用户改价不被覆盖');
+
+	/* ③ 目录渲染：11 厂商按 AA 智力指数排序、每个官方模型直接是价格卡，没有可点名字 */
 	const hooks3 = makeHooks();
 	const catalogTree = withHooks(hooks3, () => api3.SettingsSection(props));
 	const catalogVendors = collectByClass(catalogTree, 'dsb-catalog-vendor');
@@ -2392,11 +2455,11 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 	assert.strictEqual(saved3()['my-catalog-model'].feeMultiplier, 3, '恢复默认保留自建条目的费用倍率');
 	assert.deepStrictEqual(collectByClass(catalogVendorByKey(nextTree, 'zhipu'), 'dsb-model').map((one) => one.props.key),
 		['GLM-5.4', 'GLM-5.3', 'GLM-5.3-FlashX', 'GLM-5.3-Flash'], '恢复默认后目录行回来');
-	console.log('目录播种：29 条官方模型默认在价格表；目录只有价格卡；删除后行消失；恢复默认找回');
+	console.log('目录播种：48 条官方模型默认在价格表；目录只有价格卡；删除后行消失；恢复默认找回');
 }
 
 /* 需求 6：用户要求删除的两条官方默认模型（MiniMax-M3.1-Flash / step-5-preview）
-   要从老用户 config.models 里清掉。PRICE_RETIRED_PRUNE_VERSION 当前为 8（不随 PRICE_VERSION 升到 10），
+   要从老用户 config.models 里清掉。PRICE_RETIRED_PRUNE_VERSION 当前为 8（不随 PRICE_VERSION 升到 11），
    价格库版本 7 的老用户升级时清理一次。 */
 {
 	const staleBook = {
@@ -2448,9 +2511,9 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 		if (name === 'react') return reactStub;
 		throw new Error('unexpected require: ' + name);
 	}).__test;
-	assert.strictEqual(apiRetired.PRICE_VERSION, 10, '价格库迁移版本应为 10');
-	assert.strictEqual(apiRetired.PRICE_RETIRED_PRUNE_VERSION, 8, '清理门槛应为 8（PRICE_VERSION 已升 10，但清理门槛保持 8）');
-	assert.strictEqual(apiRetired.snapshot().priceVersion, 10, 'v7 → v10 迁移后价格库版本升到 10');
+	assert.strictEqual(apiRetired.PRICE_VERSION, 11, '价格库迁移版本应为 11');
+	assert.strictEqual(apiRetired.PRICE_RETIRED_PRUNE_VERSION, 8, '清理门槛应为 8（PRICE_VERSION 已升 11，但清理门槛保持 8）');
+	assert.strictEqual(apiRetired.snapshot().priceVersion, 11, 'v7 → v11 迁移后价格库版本升到 11');
 	const pruned = apiRetired.snapshot().models;
 	assert.strictEqual(pruned['MiniMax-M3.1-Flash'], undefined, 'MiniMax-M3.1-Flash 应从老用户价格库清掉');
 	assert.strictEqual(pruned['step-5-preview'], undefined, 'step-5-preview 应从老用户价格库清掉');
@@ -3580,9 +3643,6 @@ assert.strictEqual(textOf(quietTree).indexOf('更新节假峰谷'), -1, '设置�
 assert.strictEqual(textOf(quietTree).indexOf('已写入'), -1, '设置页不再出现节假日状态文案');
 console.log('节假日：设置页按钮与状态文案已删除（改为每年 12/31 自动更新）');
 console.log('\nALL CHECKS PASSED');
-
-
-
 
 
 

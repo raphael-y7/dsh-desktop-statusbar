@@ -70,6 +70,7 @@ function boot(stored) {
 }
 
 const api = boot({ version: 4, enabled: true, models: NULL_BOOK });
+assert.strictEqual(api.PRICE_VERSION, 11, '价格库迁移版本应为 11（v11 补 13 个 Qwen 主模型）');
 
 /* 1. 判定：全 null / 空 → 缺失；明确填 0 或任何数字格 → 不是缺失 */
 assert.strictEqual(api.pricesMissing(NULL_BOOK), true, '全 null 的库算缺失');
@@ -161,7 +162,7 @@ const V7_FABLE = {
 };
 const v7 = boot({ version: 6, priceVersion: 7, currency: 'CNY', models: { 'claude-fable-5.1': V7_FABLE } });
 const v7Cfg = v7.loadConfig();
-assert.strictEqual(v7Cfg.priceVersion, api.PRICE_VERSION, '2d) priceVersion 7 升到当前版本（10）');
+assert.strictEqual(v7Cfg.priceVersion, api.PRICE_VERSION, '2d) priceVersion 7 升到当前版本（11）');
 assert.deepStrictEqual(JSON.parse(JSON.stringify(v7Cfg.models['claude-fable-5.2'])), {
 	/* v8 起官方 USD 源表入价格库时：显示值按实时汇率折成 CNY，基准价保留官网 USD 原值 */
 	tiered: false, currency: 'CNY',

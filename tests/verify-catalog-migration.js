@@ -17,10 +17,57 @@ let code = fs.readFileSync(PLUGIN, 'utf8');
 const marker = '\t\texports.apply = apply;';
 assert.ok(code.includes(marker), 'exports.apply marker not found');
 code = code.replace(marker,
-	'\t\texports.__test = { STORAGE_KEY, CATALOG_RESET_VERSION, CATALOG_BACKFILL_MODELS, CATALOG_RETIRED_MODELS, CATALOG_PRICE_UPDATES, MODEL_PRESENTATION, MODEL_MANUFACTURERS, DEFAULT_CATALOG_ORDER, REFERENCE_RATE, normalizeCatalogOrder, catalogModelsOfVendor, catalogModelNames, refreshOfficialPrices, loadConfig, snapshot, setConfig, SettingsSection, priceOf, costOf, liveRate, setModelCurrency, resetPriceBook, zh };\n' + marker);
+	'\t\texports.__test = { STORAGE_KEY, CATALOG_RESET_VERSION, CATALOG_BACKFILL_MODELS, CATALOG_RETIRED_MODELS, CATALOG_PRICE_UPDATES, PRICE_VERSION, PRICE_BACKFILL_VERSION, PRICE_BACKFILL_ADDED, MODEL_PRESENTATION, MODEL_MANUFACTURERS, DEFAULT_CATALOG_ORDER, REFERENCE_RATE, normalizeCatalogOrder, catalogModelsOfVendor, catalogModelNames, refreshOfficialPrices, loadConfig, snapshot, setConfig, SettingsSection, priceOf, costOf, liveRate, setModelCurrency, resetPriceBook, zh };\n' + marker);
 
 const CONFIG_KEY = 'dsh.desktopStatusBar.v1';
 const plain = (value) => JSON.parse(JSON.stringify(value));
+/* 3.1.2 新增 13 个 Qwen 主模型：前 3 个为原有条目（价格保持原样），后 13 个按目录顺序追加。 */
+const QWEN_OLD = ['qwen4-max', 'qwen3.8-flash', 'qwen3.8-27b'];
+const QWEN_NEW = [
+	'qwen3.8-max', 'qwen3.8-2.4t-a95b', 'qwen4-35b-a3b', 'qwen3.7-max', 'qwen3.6-27b',
+	'qwen3.6-35b-a3b', 'qwen3.7-plus', 'qwen3.7-flash', 'qwen3.6-plus', 'qwen3.6-flash',
+	'qwen3.5-omni-plus', 'qwen3.5-omni-flash', 'qwen3.8-omni-flash'
+];
+const QWEN_ALL = QWEN_OLD.concat(QWEN_NEW);
+
+/** 3.1.1 旧目录（35 条）价格书夹具：从当前 docs 目录去掉 13 个新增 Qwen 后按官方价造出。 */
+function old311Models() {
+	const docs = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'official-models.json'), 'utf8'));
+	const tierOf = (tier) => ({
+		input: tier.input === undefined ? null : tier.input,
+		cacheRead: tier.cacheRead === undefined ? null : tier.cacheRead,
+		cacheWrite: tier.cacheWrite === undefined ? null : tier.cacheWrite,
+		output: tier.output === undefined ? null : tier.output
+	});
+	const convertTier = (tier) => {
+		const convert = (value) => (value === null || value === undefined ? null : conv(value));
+		return { input: convert(tier.input), cacheRead: convert(tier.cacheRead), cacheWrite: convert(tier.cacheWrite), output: convert(tier.output) };
+	};
+	const book = {};
+	docs.vendors.forEach((vendor) => {
+		vendor.models.forEach((model) => {
+			if (QWEN_NEW.indexOf(model.name) !== -1) return;
+			const tiered = model.tiered === true;
+			const rawPeak = tierOf(tiered ? model.peak : model);
+			const rawOffPeak = tiered ? tierOf(model.offPeak) : Object.assign({}, rawPeak);
+			const currency = model.currency === undefined ? 'CNY' : model.currency;
+			if (currency === 'USD') {
+				const peak = convertTier(rawPeak);
+				const offPeak = tiered ? convertTier(rawOffPeak) : Object.assign({}, peak);
+				book[model.name] = {
+					tiered: tiered, currency: 'CNY', peak: peak, offPeak: offPeak,
+					base: { currency: 'USD', peak: rawPeak, offPeak: rawOffPeak }
+				};
+			} else {
+				book[model.name] = {
+					tiered: tiered, currency: 'CNY', peak: rawPeak, offPeak: rawOffPeak,
+					base: { currency: 'CNY', peak: Object.assign({}, rawPeak), offPeak: Object.assign({}, rawOffPeak) }
+				};
+			}
+		});
+	});
+	return book;
+}
 
 /* ---------------------------------------------------------------- 通用加载器 */
 function boot(stored) {
@@ -128,7 +175,7 @@ const CUSTOM_MODEL = {
 };
 const oldConfig = (extra) => Object.assign({
 	version: 6,
-	priceVersion: 10,
+	priceVersion: 11,
 	currency: 'CNY',
 	contextMeter: true,
 	priceConfigured: true,
@@ -187,7 +234,7 @@ function oldArgonWithBase(baseCurrency) {
 		minimax: ['MiniMax-M4'],
 		moonshot: ['kimi-k3.1-pro-highspeed', 'kimi-k3.1-pro', 'kimi-k3'],
 		muse: ['muse-wonder-1.0', 'muse-spark-1.3'],
-		alibaba: ['qwen4-max', 'qwen3.8-flash', 'qwen3.8-27b'],
+		alibaba: QWEN_ALL,
 		zhipu: ['GLM-5.4', 'GLM-5.3', 'GLM-5.3-FlashX', 'GLM-5.3-Flash'],
 		xai: ['grok-4.7'],
 		deepseek: ['deepseek-flash', 'deepseek-v4-pro'],
@@ -205,7 +252,22 @@ function oldArgonWithBase(baseCurrency) {
 		'gemini-4-carbon': ['USD', 4, 0.2, null, 20],
 		'gemini-4-hydrogen': ['USD', 1.5, 0.075, null, 7.5],
 		'gemini-4-argon': ['USD', 4, 0.2, null, 20],
-		'qwen4-max': ['CNY', 10, 0.5, 20, 30]
+		'qwen4-max': ['CNY', 10, 0.5, 20, 30],
+		'qwen3.8-flash': ['CNY', 0.8, null, null, 2.7],
+		'qwen3.8-27b': ['CNY', 3, null, null, 12],
+		'qwen4-35b-a3b': ['CNY', 0.4, 0.02, 0.5, 2.4],
+		'qwen3.8-max': ['CNY', 12, 1.5, 15, 36],
+		'qwen3.8-2.4t-a95b': ['CNY', 12, 1.5, 15, 36],
+		'qwen3.7-max': ['CNY', 12, 2.4, 15, 36],
+		'qwen3.7-plus': ['CNY', 2, 0.4, 2.5, 8],
+		'qwen3.7-flash': ['CNY', 0.6, 0.12, 0.75, 2.4],
+		'qwen3.6-plus': ['CNY', 2, 0.2, 2.5, 12],
+		'qwen3.6-flash': ['CNY', 1.2, 0.12, 1.5, 7.2],
+		'qwen3.6-27b': ['CNY', 3, null, null, 18],
+		'qwen3.6-35b-a3b': ['CNY', 1.8, null, null, 10.8],
+		'qwen3.5-omni-plus': ['CNY', 7, null, null, 40],
+		'qwen3.5-omni-flash': ['CNY', 2.2, null, null, 13.3],
+		'qwen3.8-omni-flash': ['CNY', 0.8, 0.1, null, 2.7]
 	};
 	Object.keys(EXPECTED_PRICE).forEach((name) => {
 		const want = EXPECTED_PRICE[name];
@@ -490,7 +552,35 @@ function oldArgonWithBase(baseCurrency) {
 		});
 	});
 	assert.deepStrictEqual(Object.keys(api.MODEL_PRESENTATION).sort(), Object.keys(docsModels).sort(), '客户端与 docs 模型集合一致');
-	console.log('7 docs 一致性：厂商内顺序与每个模型的币种/价格逐字段一致');
+	assert.strictEqual(Object.keys(docsModels).length, 48, 'docs 官方目录总条目数应为 48');
+	assert.strictEqual(Object.keys(api.MODEL_PRESENTATION).length, 48, '客户端官方目录总条目数应为 48');
+	assert.strictEqual(api.catalogModelsOfVendor('alibaba').length, 16, 'Alibaba 应为 16 条');
+	assert.strictEqual(docs.vendors.filter((vendor) => vendor.id === 'alibaba')[0].models.length, 16, 'docs Alibaba 应为 16 条');
+	assert.strictEqual(docs.generatedAt, '2026-12-17', 'docs JSON 快照日期 generatedAt=2026-12-17');
+	assert.strictEqual(docs.verifiedAt, '2026-12-17', 'docs JSON 快照日期 verifiedAt=2026-12-17');
+	assert.ok(String(docs.pruning).indexOf('48 款模型') !== -1, 'docs JSON pruning 汇总应为 48 款模型');
+	const alibabaVendor = docs.vendors.filter((vendor) => vendor.id === 'alibaba')[0];
+	assert.ok(String(alibabaVendor.retention).indexOf('16') !== -1, 'docs JSON alibaba.retention 应写明 16 条');
+
+	/* docs/official-models.md：版本标题、汇总、Alibaba 行数与顺序 */
+	const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+	assert.strictEqual(pkg.version, '3.1.2', '发布版本仍为 3.1.2');
+	const md = fs.readFileSync(path.join(__dirname, '..', 'docs', 'official-models.md'), 'utf8');
+	assert.ok(md.includes('# 官方模型价格参考（3.1.2，数据快照 2026-12-17）'), 'official-models.md 标题含 3.1.2 与快照日期 2026-12-17');
+	assert.ok(md.includes('覆盖 11 家厂商共 48 款模型'), 'official-models.md 汇总为 11 家厂商 48 款模型');
+	const summaryLine = md.split('\n').filter((line) => /^\|\s*7\s*\|\s*Alibaba\s*\|/.test(line))[0];
+	assert.ok(summaryLine !== undefined, 'official-models.md 汇总表应有 Alibaba 行');
+	assert.strictEqual(summaryLine.split('|').map((cell) => cell.trim())[4], '16', 'official-models.md 汇总表 Alibaba 条目数应为 16');
+	const alibabaSection = md.split(/^## 7\. Alibaba\s*$/m)[1].split(/^## 8\./m)[0];
+	assert.ok(alibabaSection.includes('共 16 条'), 'official-models.md Alibaba 小节说明应为共 16 条');
+	const mdRows = [];
+	alibabaSection.split('\n').forEach((line) => {
+		const hit = /^\|\s*`([^`]+)`\s*\|/.exec(line);
+		if (hit !== null) mdRows.push(hit[1]);
+	});
+	assert.strictEqual(mdRows.length, 16, 'official-models.md Alibaba 表格应为 16 行');
+	assert.deepStrictEqual(mdRows, QWEN_ALL, 'official-models.md Alibaba 行顺序应与目录一致');
+	console.log('7 docs 一致性：48 条 / Alibaba 16 条；JSON 与 MD 的版本、快照日期、汇总、顺序逐项一致');
 }
 
 /* ---------------------------------------------------------------- 8. Qwen4-Max 真实计费：无显式写时不多算 20 */
@@ -635,6 +725,172 @@ console.log('10 汇率刷新：手动改价/0/倍率/本币选择/国内价/Deep
 	assert.strictEqual(switched.models['gemini-4-neon'].peak.input, 20.7, 'CNY→USD→CNY 回到 6.9001 的 20.70');
 
 	console.log('11 实际保存汇率：6.9001/GPT 6.9004 跨重启刷新、0.01 手动价保留、旧配置兼容、恢复默认/切币种正确');
+}
+
+/* ---------------------------------------------------------------- 12. 3.1.1 → 3.1.2 升级补播（priceVersion 10 → 11） */
+{
+	const inst = boot(undefined);
+	const api = inst.api;
+	assert.strictEqual(api.PRICE_VERSION, 11, 'PRICE_VERSION 应为 11');
+	assert.strictEqual(api.PRICE_BACKFILL_VERSION, 11, 'PRICE_BACKFILL_VERSION 应为 11');
+	const v11 = api.PRICE_BACKFILL_ADDED.filter((one) => one.version === 11);
+	assert.strictEqual(v11.length, 1, 'PRICE_BACKFILL_ADDED 有且只有一条 version 11');
+	assert.deepStrictEqual(plain(v11[0].names), QWEN_NEW, 'version 11 补播名单 = 13 个新增 Qwen 主模型（顺序与目录一致）');
+
+	const oldBook = old311Models();
+	assert.strictEqual(Object.keys(oldBook).length, 35, '3.1.1 旧目录夹具应为 35 条');
+	assert.deepStrictEqual(QWEN_OLD.filter((name) => oldBook[name] === undefined), [], '旧目录夹具含旧三项 Qwen');
+	const oldOrder = ['xiaomi', 'anthropic', 'openai', 'google', 'minimax', 'moonshot', 'muse', 'alibaba', 'zhipu', 'xai', 'deepseek', '__custom'];
+	const oldConfig311 = {
+		version: 6, priceVersion: 10, catalogResetVersion: 1, currency: 'CNY',
+		contextMeter: true, priceConfigured: true,
+		segments: ['status', 'counts', 'cacheHit', 'tps', 'ttft', 'sessionTime', 'lastCost', 'cost', 'balance'],
+		hidden: [],
+		models: oldBook,
+		modelOrder: Object.keys(oldBook),
+		catalogOrder: oldOrder,
+		holidayDays: []
+	};
+	const upgraded = boot(oldConfig311);
+	const cfg = upgraded.api.snapshot();
+	assert.strictEqual(cfg.priceVersion, 11, '3.1.1（priceVersion=10）升级后 priceVersion 升到 11');
+	assert.strictEqual(cfg.catalogResetVersion, 1, '3.1.2 补播不改 catalogResetVersion');
+	assert.deepStrictEqual(plain(cfg.catalogOrder), oldOrder, '3.1.2 补播不重置用户手动厂商顺序');
+	assert.deepStrictEqual(plain(cfg.models['qwen4-max']), plain(oldBook['qwen4-max']), '已有 qwen4-max 价格不被覆盖');
+	assert.strictEqual(cfg.models['qwen4-max'].peak.cacheWrite, 20, '已有 qwen4-max cacheWrite 保持 20，不被改成 12.5');
+	assert.strictEqual(cfg.models['qwen4-max'].base.peak.cacheWrite, 20, 'qwen4-max 基准价 cacheWrite 仍 20');
+	assert.deepStrictEqual(plain(cfg.models['qwen3.8-flash']), plain(oldBook['qwen3.8-flash']), '已有 qwen3.8-flash 价格不被覆盖');
+	assert.strictEqual(cfg.models['qwen3.8-flash'].peak.cacheRead, null, 'qwen3.8-flash 既有 cacheRead null 不被补成 0.1');
+	assert.strictEqual(cfg.models['qwen3.8-flash'].peak.cacheWrite, null, 'qwen3.8-flash 既有 cacheWrite null 不被补成 1.25');
+	assert.strictEqual(cfg.models['qwen3.8-27b'].peak.cacheRead, null, 'qwen3.8-27b 既有 cacheRead null 不被覆盖');
+	QWEN_ALL.forEach((name) => {
+		assert.ok(cfg.models[name] !== undefined, '升级后 16 个 Qwen 主模型都在：' + name);
+	});
+	assert.deepStrictEqual(Object.keys(cfg.models).sort(), Object.keys(upgraded.api.MODEL_PRESENTATION).sort(),
+		'升级后模型集合 = 旧 35 + 新增 13 = 官方目录 48 条');
+	QWEN_NEW.forEach((name) => {
+		assert.ok(plain(cfg.modelOrder).indexOf(name) !== -1, '新增 Qwen 模型进入 modelOrder：' + name);
+	});
+	/* 抽查新增价格（顺序 input/cacheRead/cacheWrite/output；base 为官方原值） */
+	const spot = {
+		'qwen4-35b-a3b': [0.4, 0.02, 0.5, 2.4],
+		'qwen3.8-max': [12, 1.5, 15, 36],
+		'qwen3.8-2.4t-a95b': [12, 1.5, 15, 36],
+		'qwen3.7-max': [12, 2.4, 15, 36],
+		'qwen3.7-plus': [2, 0.4, 2.5, 8],
+		'qwen3.7-flash': [0.6, 0.12, 0.75, 2.4],
+		'qwen3.6-plus': [2, 0.2, 2.5, 12],
+		'qwen3.6-flash': [1.2, 0.12, 1.5, 7.2],
+		'qwen3.6-27b': [3, null, null, 18],
+		'qwen3.6-35b-a3b': [1.8, null, null, 10.8],
+		'qwen3.5-omni-plus': [7, null, null, 40],
+		'qwen3.5-omni-flash': [2.2, null, null, 13.3],
+		'qwen3.8-omni-flash': [0.8, 0.1, null, 2.7]
+	};
+	Object.keys(spot).forEach((name) => {
+		const want = spot[name];
+		const entry = cfg.models[name];
+		assert.deepStrictEqual(
+			[entry.peak.input, entry.peak.cacheRead, entry.peak.cacheWrite, entry.peak.output],
+			want, '补播价格：' + name);
+		assert.deepStrictEqual(
+			[entry.base.peak.input, entry.base.peak.cacheRead, entry.base.peak.cacheWrite, entry.base.peak.output],
+			want, '补播基准价：' + name);
+	});
+
+	/* 12b. 用户改过的 qwen4-max / qwen3.8-flash（价格、倍率、币种）升级不覆盖 */
+	const userBook = old311Models();
+	userBook['qwen4-max'] = {
+		tiered: false, currency: 'USD', feeConfigured: true, feeMultiplier: 2.5,
+		peak: { input: 99, cacheRead: 0.5, cacheWrite: 20, output: 30 },
+		offPeak: { input: 99, cacheRead: 0.5, cacheWrite: 20, output: 30 },
+		base: { currency: 'USD', peak: { input: 99, cacheRead: 0.5, cacheWrite: 20, output: 30 }, offPeak: { input: 99, cacheRead: 0.5, cacheWrite: 20, output: 30 } }
+	};
+	userBook['qwen3.8-flash'] = {
+		tiered: false, currency: 'CNY', feeConfigured: true, feeMultiplier: 3,
+		peak: { input: 1.5, cacheRead: null, cacheWrite: null, output: 4.5 },
+		offPeak: { input: 1.5, cacheRead: null, cacheWrite: null, output: 4.5 },
+		base: { currency: 'CNY', peak: { input: 1.5, cacheRead: null, cacheWrite: null, output: 4.5 }, offPeak: { input: 1.5, cacheRead: null, cacheWrite: null, output: 4.5 } }
+	};
+	const userUpgraded = boot(Object.assign({}, oldConfig311, { models: userBook, modelOrder: Object.keys(userBook) }));
+	const userCfg = userUpgraded.api.snapshot();
+	assert.deepStrictEqual(plain(userCfg.models['qwen4-max']), plain(userBook['qwen4-max']),
+		'用户改过的 qwen4-max（价格 + 倍率 + USD 币种）升级后逐字段不动');
+	assert.deepStrictEqual(plain(userCfg.models['qwen3.8-flash']), plain(userBook['qwen3.8-flash']),
+		'用户改过的 qwen3.8-flash（价格 + 倍率 + 币种）升级后逐字段不动');
+	assert.strictEqual(userCfg.models['qwen4-max'].currency, 'USD', 'qwen4-max 币种保持 USD');
+	assert.strictEqual(userCfg.models['qwen4-max'].feeMultiplier, 2.5, 'qwen4-max 倍率保持 2.5');
+	assert.strictEqual(userCfg.models['qwen3.8-flash'].feeMultiplier, 3, 'qwen3.8-flash 倍率保持 3');
+	assert.strictEqual(userCfg.models['qwen4-35b-a3b'].peak.input, 0.4, '同次升级仍补播新模型');
+	assert.deepStrictEqual(Object.keys(userCfg.models).sort(), Object.keys(userUpgraded.api.MODEL_PRESENTATION).sort(),
+		'用户改价场景：新增 13 条补齐，模型集合仍是 48 条');
+	console.log('12 3.1.1 → 3.1.2 升级补播：13 个新 Qwen 出现；旧三项原价（qwen4-max cacheWrite 20、qwen3.8-flash null）与用户改价/倍率/币种均不动');
+}
+
+/* ---------------------------------------------------------------- 13. 新装 / 恢复默认：16 个 Qwen 全在 + 默认价格抽查 */
+{
+	const inst = boot(undefined);
+	const api = inst.api;
+	const fresh = api.snapshot().models;
+	assert.strictEqual(Object.keys(fresh).length, 48, '新装价格库应为 48 条官方模型');
+	QWEN_ALL.forEach((name) => {
+		assert.ok(fresh[name] !== undefined, '新装包含 Qwen 主模型：' + name);
+	});
+	const pricesOf = (name) => [fresh[name].peak.input, fresh[name].peak.cacheRead, fresh[name].peak.cacheWrite, fresh[name].peak.output];
+	assert.deepStrictEqual(pricesOf('qwen4-max'), [10, 0.5, 20, 30], '新装 qwen4-max 保持 10/0.5/20/30');
+	assert.deepStrictEqual(pricesOf('qwen3.8-flash'), [0.8, null, null, 2.7], '新装 qwen3.8-flash 保持 0.8/null/null/2.7');
+	assert.deepStrictEqual(pricesOf('qwen3.8-27b'), [3, null, null, 12], '新装 qwen3.8-27b 保持 3/null/null/12');
+	assert.deepStrictEqual(pricesOf('qwen4-35b-a3b'), [0.4, 0.02, 0.5, 2.4], '新装 qwen4-35b-a3b 默认价');
+	assert.deepStrictEqual(pricesOf('qwen3.8-max'), [12, 1.5, 15, 36], '新装 qwen3.8-max 默认价');
+	assert.deepStrictEqual(pricesOf('qwen3.8-2.4t-a95b'), [12, 1.5, 15, 36], '新装 qwen3.8-2.4t-a95b 默认价');
+	assert.deepStrictEqual(pricesOf('qwen3.7-max'), [12, 2.4, 15, 36], '新装 qwen3.7-max 默认价');
+	assert.deepStrictEqual(pricesOf('qwen3.7-plus'), [2, 0.4, 2.5, 8], '新装 qwen3.7-plus 默认价');
+	assert.deepStrictEqual(pricesOf('qwen3.7-flash'), [0.6, 0.12, 0.75, 2.4], '新装 qwen3.7-flash 默认价');
+	assert.deepStrictEqual(pricesOf('qwen3.6-plus'), [2, 0.2, 2.5, 12], '新装 qwen3.6-plus 默认价');
+	assert.deepStrictEqual(pricesOf('qwen3.6-flash'), [1.2, 0.12, 1.5, 7.2], '新装 qwen3.6-flash 默认价');
+	assert.deepStrictEqual(pricesOf('qwen3.6-27b'), [3, null, null, 18], '新装 qwen3.6-27b 默认价');
+	assert.deepStrictEqual(pricesOf('qwen3.6-35b-a3b'), [1.8, null, null, 10.8], '新装 qwen3.6-35b-a3b 默认价');
+	assert.deepStrictEqual(pricesOf('qwen3.5-omni-plus'), [7, null, null, 40], '新装 qwen3.5-omni-plus 默认价');
+	assert.deepStrictEqual(pricesOf('qwen3.5-omni-flash'), [2.2, null, null, 13.3], '新装 qwen3.5-omni-flash 默认价');
+	assert.deepStrictEqual(pricesOf('qwen3.8-omni-flash'), [0.8, 0.1, null, 2.7], '新装 qwen3.8-omni-flash 默认价');
+	/* 恢复默认：删掉/改乱的新 Qwen 条目按官方目录找回 */
+	const models = plain(fresh);
+	delete models['qwen3.8-max'];
+	models['qwen4-35b-a3b'].peak = { input: 99, cacheRead: 99, cacheWrite: 99, output: 99 };
+	api.setConfig({ models: models, modelOrder: Object.keys(models) });
+	const reset = api.resetPriceBook();
+	QWEN_ALL.forEach((name) => {
+		assert.ok(reset.models[name] !== undefined, '恢复默认包含 Qwen 主模型：' + name);
+	});
+	assert.strictEqual(reset.models['qwen3.8-max'].peak.input, 12, '恢复默认找回 qwen3.8-max 官方价');
+	assert.strictEqual(reset.models['qwen3.8-max'].peak.output, 36, '恢复默认找回 qwen3.8-max 输出价');
+	assert.strictEqual(reset.models['qwen4-35b-a3b'].peak.input, 0.4, '恢复默认覆盖被改乱的 qwen4-35b-a3b');
+	assert.ok(plain(reset.modelOrder).indexOf('qwen3.8-max') !== -1, '恢复默认后 qwen3.8-max 进入 modelOrder');
+	console.log('13 新装/恢复默认：16 个 Qwen 主模型齐全，旧三项与新增抽查价格正确');
+}
+
+/* ---------------------------------------------------------------- 14. 老用户 priceVersion=5 升级：v5 清理不误删新收录的 Qwen 官方模型 */
+{
+	const legacyBook = old311Models();
+	legacyBook['qwen3.8-max-0902'] = {
+		tiered: false, currency: 'CNY',
+		peak: { input: 12, cacheRead: 1.5, cacheWrite: 15, output: 36 },
+		offPeak: { input: 12, cacheRead: 1.5, cacheWrite: 15, output: 36 },
+		base: { currency: 'CNY', peak: { input: 12, cacheRead: 1.5, cacheWrite: 15, output: 36 }, offPeak: { input: 12, cacheRead: 1.5, cacheWrite: 15, output: 36 } }
+	};
+	const legacy = boot({
+		version: 6, priceVersion: 5, catalogResetVersion: 1, currency: 'CNY',
+		models: legacyBook, modelOrder: Object.keys(legacyBook), holidayDays: []
+	});
+	const cfg = legacy.api.snapshot();
+	assert.strictEqual(cfg.priceVersion, 11, 'priceVersion=5 老用户升级后到 11');
+	QWEN_ALL.forEach((name) => {
+		assert.ok(cfg.models[name] !== undefined, 'v5 清理不误删新增官方 Qwen 模型：' + name);
+	});
+	assert.strictEqual(cfg.models['qwen3.8-max-0902'], undefined, '已下架的 Qwen 快照仍按清理名单移除');
+	assert.strictEqual(cfg.models['qwen3.8-max'].peak.input, 12, '主线 qwen3.8-max 补播后保留');
+	assert.strictEqual(Object.keys(cfg.models).length, 48, 'priceVersion=5 老用户升级后也是 48 条官方目录');
+	console.log('14 priceVersion=5 老用户升级：v11 补播 + v5 清理后 16 个 Qwen 全在，已下架快照仍被清理');
 }
 
 console.log('\nCATALOG MIGRATION CHECKS PASSED');
