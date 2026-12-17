@@ -186,6 +186,45 @@ function usageEvent(seq, turn, step, time, model, parts) {
 		}
 	};
 }
+/* 计时事件：与真实会话日志同形（step/start / assistant/attempt / assistant/message / tool/*）。 */
+function timingStepStart(time, turn, step) {
+	return { type: 'step/start', seq: 1, time: time, data: { turn: turn, step: step } };
+}
+function timingAttempt(time, turn, step, stream) {
+	return { type: 'assistant/attempt', seq: 2, time: time, data: { turn: turn, step: step, stream: stream } };
+}
+function timingText(time, text) {
+	return { type: 'chunk', time: time, chunk: { type: 'text-delta', text: text } };
+}
+function timingReasoning(time, text) {
+	return { type: 'chunk', time: time, chunk: { type: 'reasoning-delta', text: text } };
+}
+function timingMessage(time, turn, step, outputTokens, stream) {
+	return {
+		type: 'assistant/message', seq: 3, time: time,
+		data: {
+			turn: turn, step: step,
+			message: { source: { kind: 'model', provider: 'test', model: 'kid-model' } },
+			usage: { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: outputTokens },
+			stream: stream === undefined ? [] : stream
+		}
+	};
+}
+function timingToolCall(time, turn, step, callId) {
+	return { type: 'tool/call', seq: 4, time: time, data: { turn: turn, step: step, callId: callId, name: 'read', arguments: {} } };
+}
+function timingToolResult(time, turn, step, callId) {
+	return {
+		type: 'tool/result', seq: 5, time: time,
+		data: { turn: turn, step: step, toolCallId: callId, message: { source: { callId: callId }, content: [] } }
+	};
+}
+function timingStepEnd(time, turn, step) {
+	return { type: 'step/end', seq: 6, time: time, data: { turn: turn, step: step } };
+}
+function timingTurnEnd(time, turn) {
+	return { type: 'turn/end', seq: 7, time: time, data: { turn: turn } };
+}
 const zeroTokens = () => ({ input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
 
 (async () => {
@@ -258,6 +297,62 @@ const zeroTokens = () => ({ input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
 		turnStartEvent(ROUND_AT)
 	]);
 	writeSession('s-1', 'p-old', []);
+	/* 计时口径夹具（p-timing）：6 个子会话覆盖隐藏思维链 / 可见 reasoning / 工具区间 /
+	   纯工具首片 / 短窗口 / 缓冲 reasoning；期望值手算见下面的断言。
+	   另建 p-reset：子会话计时事件全在窗口之前，host 代推窗口无证据 → total.stats 必须 reset 归零。 */
+	writeSession('p-timing', null, []);
+	const timingChild = (id, events) => writeSession(id, 'p-timing', events);
+	timingChild('c-cot', [
+		timingStepStart(AT + 1000, 1, 1),
+		timingAttempt(AT + 4000, 1, 1, [timingText(AT + 4000, 'x')]),
+		timingMessage(AT + 5000, 1, 1, 1000)
+	]);
+	timingChild('c-reason', [
+		timingStepStart(AT + 10000, 1, 1),
+		timingAttempt(AT + 10500, 1, 1, [timingReasoning(AT + 10500, 'think')]),
+		timingMessage(AT + 13000, 1, 1, 500)
+	]);
+	timingChild('c-tool', [
+		timingStepStart(AT + 20000, 1, 1),
+		timingAttempt(AT + 20100, 1, 1, [timingText(AT + 20100, 'x')]),
+		timingToolCall(AT + 21000, 1, 1, 'c1'),
+		timingToolResult(AT + 23000, 1, 1, 'c1'),
+		timingMessage(AT + 25000, 1, 1, 600)
+	]);
+	timingChild('c-pure', [
+		timingStepStart(AT + 30000, 1, 1),
+		timingMessage(AT + 31000, 1, 1, 300,
+			[{ type: 'tool-call-chunks', time0: AT + 30500, name: 'read', args: ['{}'], dt: [0] }])
+	]);
+	timingChild('c-short', [
+		timingStepStart(AT + 40000, 1, 1),
+		timingAttempt(AT + 40050, 1, 1, [timingText(AT + 40050, 'x')]),
+		timingMessage(AT + 40142, 1, 1, 529)
+	]);
+	timingChild('c-buffered', [
+		timingStepStart(AT + 50000, 1, 1),
+		timingAttempt(AT + 60000, 1, 1, [timingReasoning(AT + 60000, 'think')]),
+		timingMessage(AT + 60500, 1, 1, 1000)
+	]);
+	/* step/end、turn/end 之后迟到的 assistant/message 不得计入计时（open 必须被清掉）。 */
+	timingChild('c-step-end', [
+		timingStepStart(AT + 70000, 1, 1),
+		timingAttempt(AT + 70100, 1, 1, [timingText(AT + 70100, 'x')]),
+		timingStepEnd(AT + 71000, 1, 1),
+		timingMessage(AT + 72000, 1, 1, 500)
+	]);
+	timingChild('c-turn-end', [
+		timingStepStart(AT + 80000, 1, 1),
+		timingAttempt(AT + 80100, 1, 1, [timingText(AT + 80100, 'x')]),
+		timingTurnEnd(AT + 81000, 1),
+		timingMessage(AT + 82000, 1, 1, 500)
+	]);
+	writeSession('p-reset', null, [turnStartEvent(ROUND_AT)]);
+	writeSession('z-1', 'p-reset', [
+		timingStepStart(AT, 1, 1),
+		timingAttempt(AT + 3000, 1, 1, [timingText(AT + 3000, 'x')]),
+		timingMessage(AT + 4000, 1, 1, 1000)
+	]);
 
 	/* fs 读探针：index.js 用 `import { readFileSync } from 'node:fs'`，
 	   必须在 **import 之前**替换 builtin 上那个函数，才数得到它真实的读取次数
@@ -366,7 +461,8 @@ const zeroTokens = () => ({ input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
 	assert.strictEqual(noStart.body.total.calls, 0, '调用数 0');
 	assert.deepStrictEqual(deep(noStart.body.children),
 		[{ id: 'n-1', cost: 0, tokens: zeroTokens(), calls: 0 }], '队友仍列出来、全 0（不是空数组，保持形状一致）');
-	assert.deepStrictEqual(deep(noStart.body.total.stats), { ttftMs: 0, ttftSteps: 0, decodeMs: 0, decodeTokens: 0 },
+	assert.deepStrictEqual(deep(noStart.body.total.stats),
+		{ ttftMs: 0, ttftSteps: 0, decodeMs: 0, decodeTokens: 0, speedMs: 0, speedTokens: 0 },
 		'没有窗口时 stats 也全 0');
 	const noStartWhole = await get('sessionId=p-none&since=0');
 	assert.strictEqual(noStartWhole.body.sinceSource, 'client', '显式 since=0 仍是 client');
@@ -426,6 +522,34 @@ const zeroTokens = () => ({ input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
 	assert.strictEqual(oldParent.body.total.cost, 0, '仍然 0');
 	console.log('一 7b 起点证据：父会话已产出+队友未产出 ⇒ sinceSource=host（修复前 none）、费用仍 0 · '
 		+ '父会话自己也没产出 / 用量落在窗口之前 ⇒ 仍 none · since=0 的整会话口径不变（¥3）');
+
+	/* 7c. 子智能体计时累计：foldSessionTiming 的 speedMs/speedTokens 与主投影同口径，
+	       并在 total.stats 里跨子会话求和；step/end、turn/end 后迟到的 message 不计入。逐项手算：
+	         c-cot      隐藏思维链无 reasoning → 请求窗口 4000ms / 1000 tokens；TTFT 3000
+	         c-reason   可见 reasoning 且解码可信 → 解码窗口 2500ms / 500 tokens；TTFT 500
+	         c-tool     请求窗口 5000ms − 工具区间 2000ms = 3000ms / 600 tokens；TTFT 100
+	         c-pure     工具首片 → 不进 speed；TTFT 500
+	         c-short    请求窗口 142ms < 300ms → 不进 speed；TTFT 50
+	         c-buffered 可见 reasoning 但 decode 500ms < 15%×10500ms → 请求窗口 10500ms / 1000 tokens；TTFT 10000
+	         c-step-end / c-turn-end 边界已清，迟到 message 完全不计（否则会各多 100/1000/2000+500）
+	       旧 decode 字段仍按旧算法：1000+2500+4900+92+500 = 8992ms；1000+500+600+529+1000 = 3629 tokens。 */
+	const timing = await get('sessionId=p-timing&since=0');
+	assert.strictEqual(timing.status, 200, '计时子会话查询 200');
+	assert.strictEqual(timing.body.sinceSource, 'client', 'since=0 ⇒ client');
+	assert.strictEqual(timing.body.children.length, 8, '8 个计时子会话都列出');
+	assert.deepStrictEqual(deep(timing.body.total.stats), {
+		ttftMs: 14150, ttftSteps: 6,
+		decodeMs: 8992, decodeTokens: 3629,
+		speedMs: 20000, speedTokens: 3100
+	}, 'total.stats 六字段 = 子会话逐项手算之和（含新 speedMs/speedTokens；step/end、turn/end 后迟到 message 不计）');
+	const reset = await get('sessionId=p-reset');
+	assert.strictEqual(reset.body.sinceSource, 'none',
+		'子会话计时事件全在窗口之前且父会话无产出 ⇒ host 窗口无效 none，实际 ' + reset.body.sinceSource);
+	assert.deepStrictEqual(deep(reset.body.total.stats),
+		{ ttftMs: 0, ttftSteps: 0, decodeMs: 0, decodeTokens: 0, speedMs: 0, speedTokens: 0 },
+		'窗口失效时 total.stats 的 speedMs/speedTokens 也必须 reset 归零（不能残留整份日志累计）');
+	console.log('一 7c 子会话计时：TTFT 14150/6 · decode 8992/3629 · speed 20000/3100 · '
+		+ 'step/end 与 turn/end 后迟到 message 不计 · 窗口失效 reset 全 0');
 
 	/* 8. 后代数量：52 个与 120 个都**全部计入**（上限已放宽到 2000 的畸形数据保险值，不再截断） */
 	const many = await get('sessionId=p-many&since=0');
@@ -1272,6 +1396,94 @@ const zeroTokens = () => ({ input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
 	});
 	console.log('二 ⑥ 会话级三项并入队友：首字 0.5s→0.6s · 速度 2000→1800t/s · 命中率 60.00%→50.00%'
 		+ '（分母含缓存写入）· 缺半组整组不计 · 坏 stats 逐字退回且无 NaN/Infinity · 本轮与极值不含队友');
+
+	/* ⑥b 3.1.2：综合速度改用 timing 的全会话 speed 累计 + 子智能体 speed；综合命中率并入主会话摘要。
+	   · 官方 decode 故意给很高（90000 tokens/1s、子 50000 tokens/1s），timing measured 只有
+	     2000 tokens/2s（1000 t/s）；子智能体 speed 1000ms/3000 tokens ⇒ 加权 (2000+3000)/(3s) ≈ 1667 t/s。
+	     若仍用官方 decode 会得到 140000 t/s，必须断言按 timing 加权。 */
+	const SPEED_TIMING = {
+		samples: 1,
+		fastestTtft: null, slowestTtft: null, fastestTps: null, slowestTps: null,
+		turn: 1, turnTtftMs: 0, turnTtftSamples: 0, turnDecodeMs: 0, turnDecodeTokens: 0,
+		speedMs: 2000, speedTokens: 2000
+	};
+	const SUB_SPEED = {
+		session: {
+			ok: true, sessionId: 'p-1', children: [], calls: 2, cost: 2.5,
+			total: {
+				cost: 2.5, calls: 2,
+				tokens: { input: 2000, cacheRead: 1000, cacheWrite: 0, output: 0 },
+				stats: {
+					ttftMs: 1000, ttftSteps: 1, decodeMs: 1000, decodeTokens: 50000,
+					speedMs: 1000, speedTokens: 3000
+				}
+			}
+		},
+		turn: null
+	};
+	const SPEED_STATS = { ttftMs: 2000, ttftSteps: 4, decodeMs: 1000, decodeTokens: 90000, steps: 12, turns: 3 };
+	const speedSrc = Object.assign({}, baseSrc, {
+		stats: SPEED_STATS, usage: USAGE2, timing: SPEED_TIMING, subagent: SUB_SPEED
+	});
+	const speedNoSub = Object.assign({}, baseSrc, {
+		stats: SPEED_STATS, usage: USAGE2, timing: SPEED_TIMING
+	});
+	assert.strictEqual(viewOf('tps', speedSrc).text, '综合速度 1667t/s',
+		'综合速度 = timing speed (2000/2s) + 子智能体 speed (3000/1s) 加权，不用官方 decode 的 140000 t/s');
+	assert.strictEqual(viewOf('tps', speedNoSub).text, '综合速度 1000t/s',
+		'无子智能体时只用 timing speed 2000/2s = 1000 t/s');
+	assert.deepStrictEqual(deep(viewOf('tps', speedSrc).tip), deep(viewOf('tps', speedNoSub).tip),
+		'综合速度气泡里的本轮/极值仍只看本会话 timing，不受队友影响');
+	/* 旧宿主子会话缺 speedMs/speedTokens ⇒ 回退 decodeMs/decodeTokens；
+	   新宿主显式给 0 ⇒ 不回退（不能把 decode 的 9000 混进来）。 */
+	const subOldHost = {
+		session: Object.assign({}, SUB_SPEED.session, {
+			total: Object.assign({}, SUB_SPEED.session.total, {
+				stats: { ttftMs: 1000, ttftSteps: 1, decodeMs: 1000, decodeTokens: 1000 }
+			})
+		}),
+		turn: null
+	};
+	const oldHostSpeed = Object.assign({}, baseSrc, {
+		stats: STATS, usage: USAGE2, timing: SPEED_TIMING, subagent: subOldHost
+	});
+	assert.strictEqual(viewOf('tps', oldHostSpeed).text, '综合速度 1000t/s',
+		'旧宿主子会话缺 speed 字段 ⇒ 回退 decode (1000/1s)，与 timing (2000/2s) 加权 = 1000 t/s');
+	const subZeroSpeed = {
+		session: Object.assign({}, SUB_SPEED.session, {
+			total: Object.assign({}, SUB_SPEED.session.total, {
+				stats: {
+					ttftMs: 1000, ttftSteps: 1, decodeMs: 1000, decodeTokens: 9000,
+					speedMs: 0, speedTokens: 0
+				}
+			})
+		}),
+		turn: null
+	};
+	const zeroSpeed = Object.assign({}, baseSrc, {
+		stats: STATS, usage: USAGE2, timing: SPEED_TIMING, subagent: subZeroSpeed
+	});
+	assert.strictEqual(viewOf('tps', zeroSpeed).text, '综合速度 1000t/s',
+		'新宿主子会话显式 speedMs/speedTokens=0 ⇒ 不回退 decode（否则会算出 3667 t/s）');
+	/* 综合命中率：主会话摘要按 cacheRead→命中、input+cacheWrite→未命中并入，再与子智能体合计。
+	   官方 usage：命中 3000 / 未命中(1000+1000) 2000；摘要：命中 1000 / 未命中(1000+500) 1500；
+	   子智能体：命中 1000 / 未命中 2000 ⇒ 分子 5000、分母 10500 ⇒ 47.62%。 */
+	const summarySrc = Object.assign({}, baseSrc, {
+		stats: STATS, usage: USAGE2, subagent: SUB_STATS,
+		sessionUsage: Object.assign({}, baseSrc.sessionUsage, {
+			summaryParts: { input: 1000, cacheRead: 1000, cacheWrite: 500, output: 200 }
+		})
+	});
+	assert.strictEqual(viewOf('cacheHit', summarySrc).text, '综合命中 47.62%',
+		'综合命中率分子/分母把主会话摘要与子智能体合计（5000 / 10500 = 47.62%）');
+	const summaryEmptySrc = Object.assign({}, baseSrc, {
+		stats: STATS, usage: USAGE2, subagent: SUB_STATS,
+		sessionUsage: Object.assign({}, baseSrc.sessionUsage, { summaryParts: {} })
+	});
+	assert.strictEqual(viewOf('cacheHit', summaryEmptySrc).text, viewOf('cacheHit', metricSrc).text,
+		'无摘要（空对象/旧宿主缺字段）时综合命中率保持旧行为 50.00%');
+	console.log('二 ⑥b 综合速度改用 timing+子 speed（1667t/s，官方 decode 140000 被忽略）· '
+		+ '旧宿主子会话回退 decode · 显式 0 不回退 · 综合命中并入主会话摘要（50.00%→47.62%）');
 
 	/* ⑦ 跨请求状态机（task-20）：「本轮」一轮之内单调不减、没拿到不归零、换轮归零重算。
 	   用户实测症状是"同一轮内跳大跳小"（¥2.25 → ¥1.00 → ¥2.25）：每年两问里任一次

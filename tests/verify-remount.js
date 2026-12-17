@@ -280,6 +280,46 @@ const projA = {
 	console.log('三 间歇缺投影：低值正常替换，重挂载保留替换后值');
 }
 
+/* ================================================================ 三b、失败回退上下文快照（3.1.2） */
+{
+	const badProj = {
+		desktopStatusbarUsage: undefined, desktopStatusbarModel: undefined,
+		contextPressure: { projectedTokens: 20, contextWindow: 272000 },
+		contextBreakdown: { systemTokens: 1900, toolsTokens: 7300, messageTokens: 84839 }
+	};
+	/* 同会话组件有 held：失败快照不覆盖 62% */
+	const heldBar = makeBar(api, projA, 'bad-held');
+	eq(ringPercent(heldBar.render()), '62', 'H1 初始有效圆环 62%');
+	heldBar.update(badProj);
+	eq(ringPercent(heldBar.render()), '62', 'H2 同会话收到 20/272K（分项 94,039）失败快照仍保持 62%');
+	/* 卸载重挂载（组件内 held 已丢）收到同一失败快照：用 remount 缓存兜底 62% */
+	eq(ringPercent(makeBar(api, badProj, 'bad-held').remount()), '62',
+		'H3 重挂载无 held、只有 remount 缓存 → 失败快照仍显示缓存 62%');
+	/* 失败快照不能把 remount 缓存里的有效快照覆盖掉 */
+	eq(ringPercent(makeBar(api, {
+		desktopStatusbarUsage: undefined, desktopStatusbarModel: undefined,
+		contextPressure: undefined, contextBreakdown: undefined
+	}, 'bad-held').remount()), '62', 'H4 失败快照不污染 remount 缓存，再次重挂载仍 62%');
+	/* 正常压缩（200,000 与分项 190,200 一致）仍替换并写入 remount 缓存 */
+	const compressBar = makeBar(api, projA, 'compress');
+	eq(ringPercent(compressBar.render()), '62', 'H5 压缩前 62%');
+	compressBar.update({
+		desktopStatusbarUsage: projA.desktopStatusbarUsage,
+		desktopStatusbarModel: projA.desktopStatusbarModel,
+		contextPressure: pressureOf(200000, 1000000),
+		contextBreakdown: { systemTokens: 1900, toolsTokens: 7300, messageTokens: 181000 }
+	});
+	eq(ringPercent(compressBar.render()), '20', 'H6 真实压缩 200,000/分项 190,200 正常替换为 20%');
+	eq(ringPercent(makeBar(api, {
+		desktopStatusbarUsage: undefined, desktopStatusbarModel: undefined,
+		contextPressure: undefined, contextBreakdown: undefined
+	}, 'compress').remount()), '20', 'H7 压缩后的 20% 写入 remount 缓存');
+	/* 新会话无缓存收到失败快照：不串旧会话缓存，也不显示 0% */
+	eq(ringPercent(makeBar(api, badProj, 'bad-new').remount()), null,
+		'H8 新会话无缓存收到失败快照 → 空环（不串旧会话 62%，也不显示 0%）');
+	console.log('三b 失败回退上下文快照：同会话 held 保留 · 重挂载 remount 缓存兜底 · 不污染缓存 · 真实压缩替换 · 新会话不串');
+}
+
 /* ================================================================ 四、只有 last、没有 calls */
 {
 	const seed = makeBar(api, projA, 's1');

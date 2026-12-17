@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url'
 import {
   adaptersFor,
   magpieModelProvider, magpieModelPrefix, magpieModelQuotaProvider, magpieBalanceOf,
-  magpieAccountFromRoute, magpieParseMoney, magpieQuotaEntries,
+  magpieAccountFromRoute, magpieParseMoney, magpieQuotaEntries, magpieFilterActiveQuotas,
 } from '../lib/balance-api.js'
 import {
   queryBalanceForTest,
@@ -341,6 +341,140 @@ check('金额串解析：¥/￥/CNY/$ 都能识别', () => {
   assert.deepEqual(magpieParseMoney('￥12.5'), { currency: 'CNY', amount: 12.5 })
   assert.deepEqual(magpieParseMoney('$3.17'), { currency: 'USD', amount: 3.17 })
   assert.equal(magpieParseMoney('no-number'), null)
+})
+
+/* --------------------------------------- 停用账号过滤（3.1.2） */
+
+check('magpieFilterActiveQuotas：只保留启用账号对应的 pin/label 条目，不改入参', () => {
+  const quotas = {
+    data: [
+      { provider: 'workbuddy', user: 'X.Y.z', pin: 'p-on', windows: [] },
+      { provider: 'workbuddy', user: 'Ash.', pin: 'p-off', windows: [] },
+      { provider: 'workbuddy', user: 'Ghost', pin: 'p-missing', windows: [] },
+      { provider: 'workbuddy', user: 'NumPin', pin: 42, windows: [] },
+      { provider: 'orbis', user: 'Orbi User', balance: '¥0.03' },
+      { provider: 'zcode', user: 'disabled', balance: '$1.00' },
+      { provider: 'selen', user: 'unknown', balance: '$2.00' },
+    ],
+  }
+  const accounts = {
+    data: [
+      { pin: ' p-on ', on: true, provider: 'workbuddy', label: ' X.Y.z ' },
+      { pin: 'p-off', on: false, provider: 'workbuddy', label: 'Ash.' },
+      { pin: 42, on: true, provider: 'workbuddy', label: 'NumPin' },
+      { on: true, provider: 'orbi', label: 'orbi user' },
+      { on: false, provider: 'zcode', label: 'disabled' },
+      { on: false, provider: 'selen', label: 'unknown' },
+      { on: true, provider: 'other', label: 'unknown' },
+    ],
+  }
+  const snapshot = JSON.stringify(quotas)
+  const filtered = magpieFilterActiveQuotas(quotas, accounts)
+  assert.deepEqual(filtered.data.map((one) => one.user), ['X.Y.z', 'NumPin', 'Orbi User'],
+    'pin 优先（trim/数字转字符串）；无 pin 时按 provider（orbi↔orbis）+ user 对 label；未知/停用项不纳入')
+  assert.equal(JSON.stringify(quotas), snapshot, '不修改入参 quotas')
+})
+
+check('magpieFilterActiveQuotas：停用账号不进 rewards 与合计', () => {
+  const quotas = {
+    data: [
+      {
+        provider: 'workbuddy', kind: 'subscription', user: 'X.Y.z', pin: 'p-on',
+        windows: [{ name: 'Total credits', amount: 1917.56999833, limit: 4775, unit: 'credits' }],
+      },
+      {
+        provider: 'workbuddy', kind: 'subscription', user: 'Ash.', pin: 'p-off',
+        windows: [{ name: 'Total credits', amount: 1326.04999773, limit: 4000, unit: 'credits' }],
+      },
+    ],
+  }
+  const accounts = {
+    data: [
+      { pin: 'p-on', on: true, provider: 'workbuddy', label: 'X.Y.z' },
+      { pin: 'p-off', on: false, provider: 'workbuddy', label: 'Ash.' },
+    ],
+  }
+  const value = magpieBalanceOf(magpieFilterActiveQuotas(quotas, accounts), { provider: 'workbuddy' })
+  assert.equal(value.ok, true)
+  assert.equal(value.total, '2,857.43')
+  assert.equal(value.rewards.length, 1)
+  assert.ok(value.rewards[0].name.indexOf('X.Y.z') === 0)
+  assert.equal(JSON.stringify(value).indexOf('Ash.'), -1, '停用账号不进入 rewards/合计')
+})
+
+check('magpieFilterActiveQuotas：全部停用 → 过滤后为空；accounts 无效时原样返回', () => {
+  const quotas = { data: [{ provider: 'workbuddy', user: 'X.Y.z', pin: 'p1', windows: [] }] }
+  const allOff = magpieFilterActiveQuotas(quotas, { data: [{ pin: 'p1', on: false, provider: 'workbuddy', label: 'X.Y.z' }] })
+  assert.deepEqual(allOff.data, [])
+  for (const bad of [undefined, null, {}, { data: null }, { data: {} }, { data: 'x' }]) {
+    assert.equal(magpieFilterActiveQuotas(quotas, bad), quotas,
+      'accounts 无效/缺失应原样返回 quotasData：' + JSON.stringify(bad))
+  }
+})
+
+check('magpieFilterActiveQuotas：无 pin/user 的 provider 级条目在至少一个启用账号时保留，全停用则剔除', () => {
+  const quotas = {
+    data: [
+      { provider: 'orbis', kind: 'balance', balance: '¥0.03', windows: [] },
+      { provider: 'workbuddy', user: 'X.Y.z', pin: 'p-on', windows: [] },
+      { provider: 'workbuddy', user: 'Ash.', pin: 'p-off', windows: [] },
+    ],
+  }
+  const accounts = {
+    data: [
+      { provider: 'orbis', on: true, label: 'orbis-main' },
+      { provider: 'orbis', on: false, label: 'orbis-old' },
+      { provider: 'workbuddy', pin: 'p-on', on: true, label: 'X.Y.z' },
+      { provider: 'workbuddy', pin: 'p-off', on: false, label: 'Ash.' },
+    ],
+  }
+  const filtered = magpieFilterActiveQuotas(quotas, accounts)
+  assert.deepEqual(filtered.data.map((one) => one.provider + ':' + (one.user || '')),
+    ['orbis:', 'workbuddy:X.Y.z'],
+    'orbis 无标识 provider 级条目因有启用账号而保留；workbuddy 停用账号条目剔除')
+  const allOff = magpieFilterActiveQuotas(
+    { data: [{ provider: 'orbis', kind: 'balance', balance: '¥0.03', windows: [] }] },
+    { data: [{ provider: 'orbis', on: false, label: 'orbis-old' }] }
+  )
+  assert.deepEqual(allOff.data, [], 'provider 在 accounts 中但全部停用 ⇒ 无 active，provider 级条目也不保留')
+})
+
+check('magpieFilterActiveQuotas：accounts 未列出的 provider 条目原样保留', () => {
+  const quotas = {
+    data: [
+      { provider: 'work/codex', kind: 'subscription', user: 'team', pin: 'cx-1', windows: [] },
+      { provider: 'workbuddy', user: 'Ash.', pin: 'p-off', windows: [] },
+    ],
+  }
+  const accounts = {
+    data: [
+      { provider: 'workbuddy', pin: 'p-off', on: false, label: 'Ash.' },
+      { provider: 'orbis', on: true, label: 'orbis-main' },
+    ],
+  }
+  const filtered = magpieFilterActiveQuotas(quotas, accounts)
+  assert.deepEqual(filtered.data.map((one) => one.provider), ['work/codex'],
+    'work/codex 不在 accounts 中 ⇒ 不过滤、原样保留；workbuddy 在 accounts 中但全停用 ⇒ 剔除')
+})
+
+check('magpieFilterActiveQuotas：pin 按 provider 隔离，跨 provider 同 pin 不误保留', () => {
+  const quotas = {
+    data: [
+      { provider: 'workbuddy', user: 'A', pin: 'shared-pin', windows: [] },
+      { provider: 'orbis', user: 'B', pin: 'shared-pin', windows: [] },
+      { provider: 'selen', user: 'C', pin: 'shared-pin', windows: [] },
+    ],
+  }
+  const accounts = {
+    data: [
+      { provider: 'workbuddy', pin: 'shared-pin', on: true, label: 'A' },
+      { provider: 'orbis', pin: 'shared-pin', on: false, label: 'B' },
+      { provider: 'selen', pin: 'shared-pin', on: false, label: 'C' },
+    ],
+  }
+  const filtered = magpieFilterActiveQuotas(quotas, accounts)
+  assert.deepEqual(filtered.data.map((one) => one.provider), ['workbuddy'],
+    '只有 workbuddy 的同 pin 账号启用；orbis/selen 同 pin 停用不得被误保留')
 })
 
 /* --------------------------------------- 通用中转站（不依赖 Magpie） */
@@ -715,6 +849,9 @@ let relayNoMagpie = null
   globalThis.fetch = async (url) => {
     const text = String(url)
     if (text.indexOf('/v1/magpie/quotas') >= 0) return reply(QUOTA_PCT)
+    if (text.indexOf('/v1/magpie/accounts') >= 0) {
+      return reply({ data: [{ on: true, provider: 'relay-up', label: 'u' }] })
+    }
     if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
     if (text.indexOf('/v1/models') >= 0) return reply({ data: [] })
     return directFail(url)
@@ -726,6 +863,7 @@ let relayNoMagpie = null
     globalThis.fetch = async (url) => {
       const text = String(url)
       if (text.indexOf('/v1/magpie/quotas') >= 0) return reply({ data: [] })
+      if (text.indexOf('/v1/magpie/accounts') >= 0) return reply({ data: [] })
       if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
       if (text.indexOf('/v1/models') >= 0) return reply({ data: [] })
       return directFail(url)
@@ -780,10 +918,13 @@ const GOOD_QUOTAS = {
   }],
 }
 
-/* a. 正常：三个端点按 URL 返回，模型归属 workbuddy，剩余 = limit - amount = 60。 */
+/* a. 正常：各端点按 URL 返回（quotas + models + accounts），模型归属 workbuddy，剩余 = limit - amount = 60。 */
 const okValue = await callBalance('group/x', async (url) => {
   const text = String(url)
   if (text.indexOf('/v1/magpie/quotas') >= 0) return reply(GOOD_QUOTAS)
+  if (text.indexOf('/v1/magpie/accounts') >= 0) {
+    return reply({ data: [{ on: true, provider: 'workbuddy', label: 'A' }] })
+  }
   if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
   if (text.indexOf('/v1/models') >= 0) return reply({ data: [{ id: 'group/x', owned_by: 'workbuddy' }] })
   throw new Error('unexpected url ' + text)
@@ -799,7 +940,10 @@ check('queryMagpieBalance 正常：ok / isCredits / upstream workbuddy / total 6
 const orbiValue = await callBalanceAs('orbi', 'orbi/unknown-model', async (url) => {
   const text = String(url)
   if (text.indexOf('/v1/magpie/quotas') >= 0) {
-    return reply({ data: [{ provider: 'orbis', name: 'orbis', kind: 'balance', windows: [], balance: '$1.97' }] })
+    return reply({ data: [{ provider: 'orbis', name: 'orbis', kind: 'balance', windows: [], balance: '$1.97', user: 'orbis-user' }] })
+  }
+  if (text.indexOf('/v1/magpie/accounts') >= 0) {
+    return reply({ data: [{ on: true, provider: 'orbis', label: 'orbis-user' }] })
   }
   if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
   if (text.indexOf('/v1/models') >= 0) return reply({ data: [] })
@@ -816,6 +960,7 @@ check('queryBalance：provider=orbi 经 providerHint 命中 quotas 里的 orbis'
 const downValue = await callBalance('group/x', async (url) => {
   const text = String(url)
   if (text.indexOf('/v1/magpie/quotas') >= 0) throw new Error('boom')
+  if (text.indexOf('/v1/magpie/accounts') >= 0) return reply({ data: [] })
   return reply({ data: [] })
 })
 check('queryMagpieBalance quotas 抛错：magpie-unreachable', () => {
@@ -827,6 +972,9 @@ check('queryMagpieBalance quotas 抛错：magpie-unreachable', () => {
 const unknownValue = await callBalance('foo', async (url) => {
   const text = String(url)
   if (text.indexOf('/v1/magpie/quotas') >= 0) return reply(GOOD_QUOTAS)
+  if (text.indexOf('/v1/magpie/accounts') >= 0) {
+    return reply({ data: [{ on: true, provider: 'workbuddy', label: 'A' }] })
+  }
   if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
   if (text.indexOf('/v1/models') >= 0) return reply({ error: 'boom' }, 500)
   throw new Error('unexpected url ' + text)
@@ -834,6 +982,152 @@ const unknownValue = await callBalance('foo', async (url) => {
 check('queryMagpieBalance models 500 + 模型无前缀：magpie-unknown-model', () => {
   assert.equal(unknownValue.ok, false)
   assert.equal(unknownValue.reason, 'magpie-unknown-model')
+})
+
+/* e. 停用账号过滤：quotas 含启用与停用多账号，accounts 返回 on 状态，total/rewards 只含启用账号。 */
+const ACTIVE_QUOTAS = {
+  data: [
+    {
+      provider: 'workbuddy', name: 'WorkBuddy', kind: 'subscription', user: 'X.Y.z', pin: 'p-on',
+      windows: [{ name: 'Total credits', used: 40, remaining: 60, amount: 1917.56999833, limit: 4775, unit: 'credits' }],
+    },
+    {
+      provider: 'workbuddy', name: 'WorkBuddy', kind: 'subscription', user: 'Ash.', pin: 'p-off',
+      windows: [{ name: 'Total credits', used: 33, remaining: 67, amount: 1326.04999773, limit: 4000, unit: 'credits' }],
+    },
+  ],
+}
+const ACTIVE_ACCOUNTS = {
+  data: [
+    { pin: 'p-on', on: true, provider: 'workbuddy', label: 'X.Y.z' },
+    { pin: 'p-off', on: false, provider: 'workbuddy', label: 'Ash.' },
+  ],
+}
+const filteredUrls = []
+const filteredValue = await callBalance('group/x', async (url) => {
+  const text = String(url)
+  filteredUrls.push(text)
+  if (text.indexOf('/v1/magpie/quotas') >= 0) return reply(ACTIVE_QUOTAS)
+  if (text.indexOf('/v1/magpie/accounts') >= 0) return reply(ACTIVE_ACCOUNTS)
+  if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
+  if (text.indexOf('/v1/models') >= 0) return reply({ data: [{ id: 'group/x', owned_by: 'workbuddy' }] })
+  throw new Error('unexpected url ' + text)
+})
+check('queryMagpieBalance 停用账号过滤：请求 accounts，total/rewards 只含启用账号', () => {
+  assert.ok(filteredUrls.some((one) => one.indexOf('/v1/magpie/accounts') >= 0), '应并发请求 /v1/magpie/accounts')
+  assert.equal(filteredValue.ok, true)
+  assert.equal(filteredValue.total, '2,857.43')
+  assert.equal(filteredValue.rewards.length, 1)
+  assert.ok(filteredValue.rewards[0].name.indexOf('X.Y.z') === 0)
+  assert.equal(JSON.stringify(filteredValue).indexOf('Ash.'), -1, '停用账号不进入 rewards/合计')
+})
+
+/* f. accounts 404 / 抛错 / 形状无效：回退旧行为（不按启用状态过滤，含停用账号合计 5,531.38）。 */
+for (const [name, accountsReply] of [
+  ['404', async () => reply({}, 404)],
+  ['抛错', async () => { throw new Error('accounts down') }],
+  ['形状无效', async () => reply({ data: { broken: true } })],
+]) {
+  const fallbackValue = await callBalance('group/x', async (url) => {
+    const text = String(url)
+    if (text.indexOf('/v1/magpie/quotas') >= 0) return reply(ACTIVE_QUOTAS)
+    if (text.indexOf('/v1/magpie/accounts') >= 0) return await accountsReply()
+    if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
+    if (text.indexOf('/v1/models') >= 0) return reply({ data: [{ id: 'group/x', owned_by: 'workbuddy' }] })
+    throw new Error('unexpected url ' + text)
+  })
+  check('queryMagpieBalance accounts ' + name + '：旧行为回退（含停用账号合计）', () => {
+    assert.equal(fallbackValue.ok, true)
+    assert.equal(fallbackValue.total, '5,531.38')
+    assert.equal(fallbackValue.rewards.length, 2)
+  })
+}
+
+/* g. 全部账号停用：provider 识别仍用完整 quotas（不能因过滤后为空就误判 unknown-model），
+      返回 magpie-no-active-accounts 而不是退回未过滤列表。 */
+const DISABLED_QUOTAS = {
+  data: [{
+    provider: 'zcode', name: 'ZCode', kind: 'subscription', user: 'only', pin: 'p-off',
+    windows: [{ name: '5 hours', used: 10, remaining: 90 }],
+  }],
+}
+const disabledValue = await callBalance('zcode/glm', async (url) => {
+  const text = String(url)
+  if (text.indexOf('/v1/magpie/quotas') >= 0) return reply(DISABLED_QUOTAS)
+  if (text.indexOf('/v1/magpie/accounts') >= 0) {
+    return reply({ data: [{ pin: 'p-off', on: false, provider: 'zcode', label: 'only' }] })
+  }
+  if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
+  if (text.indexOf('/v1/models') >= 0) return reply({ data: [{ id: 'zcode/glm', owned_by: 'zcode' }] })
+  throw new Error('unexpected url ' + text)
+})
+check('queryMagpieBalance 全部停用：仍按完整 quotas 识别 provider，返回 magpie-no-active-accounts', () => {
+  assert.equal(disabledValue.ok, false)
+  assert.equal(disabledValue.reason, 'magpie-no-active-accounts')
+  assert.equal(disabledValue.upstream, 'zcode', 'provider 由完整 quotas 识别（不是 magpie-unknown-model）')
+  assert.equal(disabledValue.isCredits, true, '订阅型保持积分口径')
+})
+
+/* h. 混合 provider：orbis 无标识 provider 级条目 + 启用/停用账号、accounts 未列出的 work/codex 原样保留。 */
+const MIXED_QUOTAS = {
+  data: [
+    { provider: 'orbis', name: 'orbis', kind: 'balance', windows: [], balance: '¥0.03' },
+    {
+      provider: 'work/codex', name: 'Codex', kind: 'subscription', user: 'team', pin: 'cx-1',
+      windows: [{ name: '5 hours', used: 20, remaining: 80 }],
+    },
+    ...ACTIVE_QUOTAS.data,
+  ],
+}
+const MIXED_ACCOUNTS = {
+  data: [
+    ...ACTIVE_ACCOUNTS.data,
+    { provider: 'orbis', on: true, label: 'orbis-main' },
+    { provider: 'orbis', on: false, label: 'orbis-old' },
+  ],
+}
+const mixedCall = (model, ownedBy) => callBalance(model, async (url) => {
+  const text = String(url)
+  if (text.indexOf('/v1/magpie/quotas') >= 0) return reply(MIXED_QUOTAS)
+  if (text.indexOf('/v1/magpie/accounts') >= 0) return reply(MIXED_ACCOUNTS)
+  if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
+  if (text.indexOf('/v1/models') >= 0) return reply({ data: [{ id: model, owned_by: ownedBy }] })
+  throw new Error('unexpected url ' + text)
+})
+const mixedOrbis = await mixedCall('orbi/x', 'orbis')
+const mixedCodex = await mixedCall('work/codex/gpt-6', 'work/codex')
+const mixedWorkbuddy = await mixedCall('group/x', 'workbuddy')
+check('queryMagpieBalance 混合账号：orbis provider 级条目保留、未列 provider 原样、停用账号仍剔除', () => {
+  assert.equal(mixedOrbis.ok, true, 'orbis 有启用账号 + 无标识 provider 级条目 ⇒ 保留')
+  assert.equal(mixedOrbis.upstream, 'orbis')
+  assert.equal(mixedOrbis.total, '0.03')
+  assert.equal(mixedOrbis.currency, 'CNY')
+  assert.equal(mixedCodex.ok, true, 'work/codex 不在 accounts 中 ⇒ 原样保留')
+  assert.equal(mixedCodex.upstream, 'work/codex')
+  assert.equal(mixedCodex.total, '20.00%')
+  assert.equal(mixedWorkbuddy.ok, true)
+  assert.equal(mixedWorkbuddy.total, '2,857.43')
+  assert.equal(mixedWorkbuddy.rewards.length, 1)
+  assert.equal(JSON.stringify(mixedWorkbuddy).indexOf('Ash.'), -1)
+})
+
+/* i. provider 级条目（无 pin/user）遇到该 provider 全部账号停用：仍返回 magpie-no-active-accounts。 */
+const orbisOffValue = await callBalance('orbis/x', async (url) => {
+  const text = String(url)
+  if (text.indexOf('/v1/magpie/quotas') >= 0) {
+    return reply({ data: [{ provider: 'orbis', name: 'orbis', kind: 'balance', windows: [], balance: '¥0.03' }] })
+  }
+  if (text.indexOf('/v1/magpie/accounts') >= 0) {
+    return reply({ data: [{ provider: 'orbis', on: false, label: 'orbis-old' }] })
+  }
+  if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
+  if (text.indexOf('/v1/models') >= 0) return reply({ data: [{ id: 'orbis/x', owned_by: 'orbis' }] })
+  throw new Error('unexpected url ' + text)
+})
+check('queryMagpieBalance provider 级条目全停用：不误保留，返回 magpie-no-active-accounts', () => {
+  assert.equal(orbisOffValue.ok, false)
+  assert.equal(orbisOffValue.reason, 'magpie-no-active-accounts')
+  assert.equal(orbisOffValue.upstream, 'orbis')
 })
 
 /* ---------------------------------------------------------------- ③ 静态接线 */
@@ -852,6 +1146,7 @@ check('client 余额请求带 session 参数', () => {
 check('index 存在 magpie 专用分支并读取 quotas', () => {
   assert.ok(indexText.includes('queryMagpieBalance'))
   assert.ok(indexText.includes('/v1/magpie/quotas'))
+  assert.ok(indexText.includes('/v1/magpie/accounts'), '余额查询要同时读取 accounts 以过滤停用账号')
   assert.ok(indexText.includes("source: 'magpie-quotas'"))
 })
 

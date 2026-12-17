@@ -388,6 +388,30 @@ assert.ok(text2b.includes('总计 ¥3.00'), '0 / 空快照：总计保持最后�
 assert.ok(text2b.includes('本轮 ¥3.00'), '0 / 空快照：本轮保持最后有效值，实际：' + text2b);
 assert.strictEqual(barRingPercent(rendered2b), '62', '0 / 空快照：圆环保持最后有效值 62');
 
+/* 3.1.2 实机：额度耗尽后 Host 回退快照把占用报成 20/272K，但分项合计 94,039（约 94K）。
+   20 远小于分项合计（<50%）⇒ 视为失败回退快照，圆环保持旧值 62，不显示 0%。 */
+projections = {
+	desktopStatusbarUsage: emptyUsage(3),
+	tokenUsage: { uncachedInputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 },
+	desktopStatusbarModel: { provider: 'test', model: 'test-model' },
+	contextPressure: { projectedTokens: 20, contextWindow: 272000 },
+	contextBreakdown: { systemTokens: 1900, toolsTokens: 7300, messageTokens: 84839 }
+};
+const rendered2c = renderBar();
+const text2c = barText(rendered2c);
+assert.strictEqual(barRingPercent(rendered2c), '62', '失败回退快照 20/272K（分项 94,039）不覆盖圆环旧值 62');
+assert.ok(text2c.includes('总计 ¥3.00'), '失败回退快照拍：总计仍保持 ¥3.00，实际：' + text2c);
+/* 没有分项时 used=0 仍按失败快照保留旧值 */
+projections = {
+	desktopStatusbarUsage: emptyUsage(4),
+	tokenUsage: { uncachedInputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 },
+	desktopStatusbarModel: { provider: 'test', model: 'test-model' },
+	contextPressure: { projectedTokens: 0, contextWindow: 1000000 },
+	contextBreakdown: undefined
+};
+const rendered2d = renderBar();
+assert.strictEqual(barRingPercent(rendered2d), '62', '没有分项时 used=0 仍保留旧圆环 62');
+
 /* 换到从未成功过的新会话：同一个组件、不重新挂载 */
 barSessionId = 's2';
 /* 投影晚一拍才会换：这里故意继续给 s1 的同一份 usage 对象，验证不会被当成 s2 的有效值 */
@@ -436,6 +460,13 @@ const text4 = barText(rendered4);
 assert.ok(text4.includes('总计 ¥3.30'), '真实新结果：总计 ¥3.30，实际：' + text4);
 assert.ok(text4.includes('本轮 ¥0.30'), '真实新结果：本轮替换为 ¥0.30（不锁高），实际：' + text4);
 assert.strictEqual(barRingPercent(rendered4), '20', '真实上下文 20% 替换旧 62%');
+/* 真实压缩到 20%（used 200,000 与分项合计 190,200 一致）之后，再来同样的失败回退快照仍保留 20%。 */
+projections = Object.assign({}, projections, {
+	contextPressure: { projectedTokens: 20, contextWindow: 272000 },
+	contextBreakdown: { systemTokens: 1900, toolsTokens: 7300, messageTokens: 84839 }
+});
+const rendered4b = renderBar();
+assert.strictEqual(barRingPercent(rendered4b), '20', '真实压缩到 20% 后失败回退快照 20/272K 仍保留 20%');
 console.log('五 StatusBar 实渲染：首次 ¥3.00/¥3.00/62% → 中断保持 → 新会话横杠+空环 → 新结果 ¥3.30/¥0.30/20%');
 
 /* ============================================================ 六、超时信号与请求清理 */

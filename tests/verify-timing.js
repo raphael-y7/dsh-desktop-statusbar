@@ -5,6 +5,7 @@
  *   有 reasoning 且解码可信 → 解码窗口（标准 TPS）；否则（隐藏思维链 / 缓冲）→ 请求窗口（端到端吞吐）。
  * TTFT = step/start → 首 token，极值不做任何上限过滤（108s 如实显示，含 message 兜底）。
  * 测量精度门槛（仅此）：output>0、选定窗口≥300ms、非工具首片；极值与本轮平均同一口径。
+ * 全会话 speedMs/speedTokens 跨轮累计同一批有效样本（换轮只清本轮，不清全会话）。
  * 用法：node verify-timing.js
  */
 const fs = require('fs');
@@ -54,12 +55,14 @@ globalThis.setInterval = () => 0;
 	});
 	const proj = registered.filter((p) => p.key === 'desktopStatusbarTiming')[0];
 	assert.ok(proj !== undefined, 'timing projection registered');
-	assert.strictEqual(proj.stateVersion, 6, 'TPS 合理性回退后 stateVersion 升到 6');
+	assert.strictEqual(proj.stateVersion, 7, '新增全会话 speedMs/speedTokens 后 stateVersion 升到 7');
 	console.log('已注册投影:', registered.map((p) => p.key).join(', '));
 
 	let state = proj.init();
 	proj.stateSchema.parse(state);
 	assert.strictEqual(state.fastestTtft, null, '初始没有极值');
+	assert.strictEqual(state.speedMs, 0, '初始全会话速度时长为 0');
+	assert.strictEqual(state.speedTokens, 0, '初始全会话速度 tokens 为 0');
 	/* wire 视图里不该带内部边界字段（strict schema 会挡下来） */
 	proj.wire.viewSchema.parse(proj.wire.view(state));
 	assert.strictEqual(proj.wire.view(state).openStep, undefined, 'wire 不带 openStep');
@@ -85,6 +88,8 @@ globalThis.setInterval = () => 0;
 	assert.strictEqual(Math.round(state.fastestTps.value), 167, '无 reasoning ⇒ 请求窗口：500 tokens / 3s');
 	assert.strictEqual(state.turnDecodeMs, 3000, '本轮平均时长使用请求窗口');
 	assert.strictEqual(state.turnDecodeTokens, 500, '本轮平均累计相同的 TPS 样本 tokens');
+	assert.strictEqual(state.speedMs, 3000, '全会话速度时长累计请求窗口 3s');
+	assert.strictEqual(state.speedTokens, 500, '全会话速度 tokens 累计 500');
 	assert.strictEqual(state.openStep, null, '消息落地后边界清空');
 	console.log('第一次调用:', JSON.stringify({ ttft: state.fastestTtft.value, tps: Math.round(state.fastestTps.value) }));
 
@@ -103,6 +108,8 @@ globalThis.setInterval = () => 0;
 	assert.strictEqual(Math.round(state.slowestTps.value), 33, '最慢速度换成第二次（100 tokens / 3s 请求窗口）');
 	assert.strictEqual(state.turnDecodeMs, 6000, '两个有效样本按 3s + 3s 请求窗口累计');
 	assert.strictEqual(state.turnDecodeTokens, 600, '两个有效样本按 500 + 100 tokens 累计');
+	assert.strictEqual(state.speedMs, 6000, '全会话速度时长累计 3s + 3s');
+	assert.strictEqual(state.speedTokens, 600, '全会话速度 tokens 累计 500 + 100');
 	/* 同一门槛下「本轮平均 ≤ 最快」恒成立：不会出现平均进、最快没进的口径分裂 */
 	assert.ok(state.turnDecodeTokens / (state.turnDecodeMs / 1000) <= state.fastestTps.value + 1e-9,
 		'本轮平均 ' + Math.round(state.turnDecodeTokens / (state.turnDecodeMs / 1000))
@@ -123,7 +130,35 @@ globalThis.setInterval = () => 0;
 	assert.strictEqual(Math.round(state.fastestTps.value), 500, '有 reasoning ⇒ 1000 tokens / 2s 解码窗口');
 	assert.strictEqual(state.turnDecodeMs, 8000, '前两笔各 3s 请求窗口 + 本笔 2s 解码窗口');
 	assert.strictEqual(state.turnDecodeTokens, 1600, '三个有效样本输出 tokens 累计一致');
+	assert.strictEqual(state.speedMs, 8000, '全会话速度时长含可见 reasoning 的解码窗口 2s');
+	assert.strictEqual(state.speedTokens, 1600, '全会话速度 tokens 累计 1600');
 	console.log('首 token 兜底路径:', JSON.stringify({ samples: state.samples, tps: Math.round(state.fastestTps.value) }));
+
+	/* 换轮：只清本轮累计，全会话 speedMs/speedTokens 跨轮保留；新轮样本继续累加到全会话。 */
+	let rolledTurn = proj.apply(state, step('step/start', 14000, 2, 1));
+	assert.strictEqual(rolledTurn.turn, 2, '进入第 2 轮');
+	assert.strictEqual(rolledTurn.turnDecodeMs, 0, '新轮清空本轮平均时长');
+	assert.strictEqual(rolledTurn.turnDecodeTokens, 0, '新轮清空本轮平均 tokens');
+	assert.strictEqual(rolledTurn.turnTtftMs, 0, '新轮清空本轮首字累计');
+	assert.strictEqual(rolledTurn.turnTtftSamples, 0, '新轮清空本轮首字样本数');
+	assert.strictEqual(rolledTurn.speedMs, 8000, '新轮不清全会话 speedMs');
+	assert.strictEqual(rolledTurn.speedTokens, 1600, '新轮不清全会话 speedTokens');
+	rolledTurn = proj.apply(rolledTurn, step('assistant/attempt', 14100, 2, 1, {
+		stream: [{ type: 'chunk', time: 14200, chunk: { type: 'text-delta', text: 'n' } }]
+	}));
+	rolledTurn = proj.apply(rolledTurn, step('assistant/message', 16000, 2, 1, {
+		message, usage: { outputTokens: 300 }, stream: []
+	}));
+	proj.stateSchema.parse(rolledTurn);
+	assert.strictEqual(rolledTurn.turnDecodeMs, 2000, '新轮本轮平均只算本轮样本');
+	assert.strictEqual(rolledTurn.turnDecodeTokens, 300, '新轮本轮 tokens 只算本轮');
+	assert.strictEqual(rolledTurn.speedMs, 10000, '全会话速度时长跨轮累计 = 8000 + 2000');
+	assert.strictEqual(rolledTurn.speedTokens, 1900, '全会话速度 tokens 跨轮累计 = 1600 + 300');
+	const wireView = proj.wire.view(rolledTurn);
+	proj.wire.viewSchema.parse(wireView);
+	assert.strictEqual(wireView.speedMs, 10000, 'wire 视图带全会话 speedMs');
+	assert.strictEqual(wireView.speedTokens, 1900, 'wire 视图带全会话 speedTokens');
+	console.log('全会话速度累计:', JSON.stringify({ speedMs: rolledTurn.speedMs, speedTokens: rolledTurn.speedTokens }), '· 新轮只清本轮');
 
 	/* 打包 run（紧凑流）：第一个非空分片在 time0 + dt[0] → 首字 1100ms（单独一份状态，极值一眼可读） */
 	state = proj.init();
@@ -150,6 +185,8 @@ globalThis.setInterval = () => 0;
 	assert.strictEqual(state.turnTtftMs, 500, 'TTFT 平均累计该样本');
 	assert.strictEqual(state.fastestTps, null, '纯工具调用的步骤不参与速度极值');
 	assert.strictEqual(state.slowestTps, null, '同上');
+	assert.strictEqual(state.speedMs, 0, '纯工具首片不计入全会话 speedMs');
+	assert.strictEqual(state.speedTokens, 0, '纯工具首片不计入全会话 speedTokens');
 	console.log('纯工具调用步：TTFT 如实进极值、TPS 不进极值');
 
 	/* 思考增量（reasoning-chunks）与文本增量一样进速度极值：真实会话里这类占多数。
@@ -198,6 +235,8 @@ globalThis.setInterval = () => 0;
 	assert.strictEqual(Math.round(longTtft.fastestTps.value * 10) / 10, 28.6, 'TPS 约为 28.6');
 	assert.strictEqual(longTtft.turnDecodeMs, 3500, '本轮平均累计请求窗口');
 	assert.strictEqual(longTtft.turnDecodeTokens, 100, '本轮平均累计输出 tokens');
+	assert.strictEqual(longTtft.speedMs, 3500, '无 reasoning 隐藏思考：全会话速度累计请求窗口 3500ms');
+	assert.strictEqual(longTtft.speedTokens, 100, '无 reasoning 隐藏思考：全会话速度 tokens 100');
 	console.log('长 TTFT 无 reasoning：请求窗口 3500ms ⇒ 28.6 t/s');
 
 	/* 有 reasoning 且解码窗口可信（decode 500ms ≥ 15% × request 1500ms）⇒ 标准解码 200 t/s。 */
@@ -212,6 +251,8 @@ globalThis.setInterval = () => 0;
 	assert.strictEqual(longTtftReasoning.fastestTtft.value, 1000, '首字 1000ms（TTFT 与 TPS 分母分开）');
 	assert.strictEqual(longTtftReasoning.fastestTps.value, 200, '有 reasoning 且解码可信 ⇒ 100 tokens / 0.5s = 200 t/s');
 	assert.strictEqual(longTtftReasoning.turnDecodeMs, 500, '本轮平均累计解码窗口');
+	assert.strictEqual(longTtftReasoning.speedMs, 500, '可见 reasoning 可信：全会话速度累计解码窗口 500ms');
+	assert.strictEqual(longTtftReasoning.speedTokens, 100, '可见 reasoning 可信：全会话速度 tokens 100');
 	console.log('长 TTFT + reasoning：500ms 解码窗口 ⇒ 200 t/s（首字等待不进分母）');
 
 	/* 闭源隐藏思维链场景：无 reasoning 分片 ⇒ 请求窗口 3488ms ⇒ 1211 tokens / 3.488s ≈ 347 t/s，
@@ -230,6 +271,8 @@ globalThis.setInterval = () => 0;
 		'无 reasoning ⇒ 请求窗口 3488ms ⇒ 约 347 t/s（不是 2482 t/s 假值），实际 ' + Math.round(closedThinking.fastestTps.value));
 	assert.ok(closedThinking.fastestTps.value < 1000,
 		'闭源思考不可见的样本不得出现 2000+ 的虚高值，实际 ' + Math.round(closedThinking.fastestTps.value));
+	assert.strictEqual(closedThinking.speedMs, 3488, '闭源隐藏思考：全会话速度按请求窗口 3488ms');
+	assert.strictEqual(closedThinking.speedTokens, 1211, '闭源隐藏思考：全会话速度 tokens 1211');
 	console.log('闭源思考不可见：1211 tokens / 3488ms 请求窗口 ⇒ ' + Math.round(closedThinking.fastestTps.value) + ' t/s');
 
 	/* 无 reasoning 分片（隐藏思维链）：1211 tokens / 解码 488ms 会让解码窗口算出 2482 t/s 虚高，
@@ -246,6 +289,8 @@ globalThis.setInterval = () => 0;
 	assert.strictEqual(Math.round(hiddenCot.fastestTps.value), Math.round(1211 / 5),
 		'无 reasoning ⇒ 请求窗口 5s ⇒ 约 242 t/s，实际 ' + Math.round(hiddenCot.fastestTps.value));
 	assert.strictEqual(hiddenCot.turnDecodeMs, 5000, '本轮平均按请求窗口 5s 累计');
+	assert.strictEqual(hiddenCot.speedMs, 5000, '隐藏思维链：全会话速度按请求窗口 5s');
+	assert.strictEqual(hiddenCot.speedTokens, 1211, '隐藏思维链：全会话速度 tokens 1211');
 	assert.ok(hiddenCot.turnDecodeTokens / (hiddenCot.turnDecodeMs / 1000)
 		<= hiddenCot.fastestTps.value + 1e-9, '本轮平均仍 ≤ 最快');
 	console.log('隐藏思维链 · 1211 tokens / 请求窗口 5s ⇒ ' + Math.round(hiddenCot.fastestTps.value) + ' t/s');
@@ -265,6 +310,8 @@ globalThis.setInterval = () => 0;
 		'解码窗口 200ms < 300ms ⇒ 改走请求窗口 1.7s ≈ 59 t/s，实际 ' + Math.round(shortDecode.fastestTps.value));
 	assert.strictEqual(shortDecode.turnDecodeMs, 1700, '本轮平均按请求窗口累计');
 	assert.strictEqual(shortDecode.turnDecodeTokens, 100, '本轮平均 tokens 累计');
+	assert.strictEqual(shortDecode.speedMs, 1700, '解码窗口不可信：全会话速度回退请求窗口 1700ms');
+	assert.strictEqual(shortDecode.speedTokens, 100, '解码窗口不可信：全会话速度 tokens 100');
 	console.log('解码窗口 200ms（<300ms）⇒ 端到端吞吐 1.7s：' + Math.round(shortDecode.fastestTps.value) + ' t/s');
 
 	/* 真实会话里的缓冲样本：有 reasoning，但解码窗口只占请求窗口 4.5%（token 末尾一次性灌入），
@@ -283,6 +330,8 @@ globalThis.setInterval = () => 0;
 	assert.ok(buffered.fastestTps.value < 500,
 		'不得出现 1725 t/s 这类缓冲虚高，实际 ' + Math.round(buffered.fastestTps.value));
 	assert.strictEqual(buffered.turnDecodeMs, 25275, '本轮平均按请求窗口累计');
+	assert.strictEqual(buffered.speedMs, 25275, '缓冲样本：全会话速度按请求窗口 25275ms');
+	assert.strictEqual(buffered.speedTokens, 1952, '缓冲样本：全会话速度 tokens 1952');
 	console.log('缓冲样本 · 1952 tokens / 25.275s 请求窗口 ⇒ ' + Math.round(buffered.fastestTps.value) + ' t/s');
 
 	/* 可配对的实际 tool/call 与 tool/result 事件；result 的 data.toolCallId 与 message.source.callId 对应 callId。 */
@@ -309,6 +358,8 @@ globalThis.setInterval = () => 0;
 	assert.strictEqual(Math.round(overlap.fastestTps.value), 100, '请求窗口 4s − 1s 工具并集 = 3s；300/3 = 100 t/s');
 	assert.strictEqual(overlap.turnDecodeMs, 3000, 'fully overlapping tools subtract only one second');
 	assert.strictEqual(overlap.turnDecodeTokens, 300, 'fully overlapping sample enters average once');
+	assert.strictEqual(overlap.speedMs, 3000, '工具并集同样计入全会话速度时长');
+	assert.strictEqual(overlap.speedTokens, 300, '工具并集样本同样计入全会话速度 tokens');
 
 	/* 部分重叠：[2s,4s] 与 [3s,5s] 的 union=3s，不是相加的 4s ⇒ 请求窗口 6s − 3s = 3s。 */
 	let partialOverlap = proj.init();
@@ -326,12 +377,15 @@ globalThis.setInterval = () => 0;
 	assert.strictEqual(Math.round(partialOverlap.fastestTps.value), 200, '请求窗口 6s − 3s 工具并集 = 3s；600/3 = 200 t/s');
 	assert.strictEqual(partialOverlap.turnDecodeMs, 3000, 'partial overlap subtracts union, not summed 4s');
 	assert.strictEqual(partialOverlap.turnDecodeTokens, 600, 'partial-overlap sample enters average once');
+	assert.strictEqual(partialOverlap.speedMs, 3000, '部分重叠工具并集计入全会话速度时长');
+	assert.strictEqual(partialOverlap.speedTokens, 600, '部分重叠样本计入全会话速度 tokens');
 	console.log('工具区间并集：完全重叠与部分重叠按真实 callId/result 配对');
 
 	/* 没有输出 token 的步骤：只算首字，不进速度极值 */
 	const beforeTps = JSON.stringify({ fast: state.fastestTps, slow: state.slowestTps });
 	const beforeSamples = state.samples;
 	const beforeAverage = { ms: state.turnDecodeMs, tokens: state.turnDecodeTokens };
+	const beforeSpeed = { ms: state.speedMs, tokens: state.speedTokens };
 	state = proj.apply(state, step('step/start', 60000, 1, 8));
 	state = proj.apply(state, step('assistant/message', 65000, 1, 8, {
 		message, usage: {}, stream: [{ type: 'chunk', time: 61000, chunk: { type: 'text-delta', text: 'q' } }]
@@ -340,10 +394,13 @@ globalThis.setInterval = () => 0;
 	assert.strictEqual(state.samples, beforeSamples + 1, '首字仍然计入样本数');
 	assert.deepStrictEqual({ ms: state.turnDecodeMs, tokens: state.turnDecodeTokens }, beforeAverage,
 		'缺失 outputTokens 的步骤不进入 TPS 极值或本轮平均');
+	assert.deepStrictEqual({ ms: state.speedMs, tokens: state.speedTokens }, beforeSpeed,
+		'缺失 outputTokens 的步骤不进入全会话速度累计');
 	console.log('缺 outputTokens：只更新首字');
 
 	/* 取消的步骤：没有 message 落地，边界必须在 step/end 清掉 */
 	const beforeFailureTps = JSON.stringify({ fast: state.fastestTps, slow: state.slowestTps });
+	const beforeFailureSpeed = { ms: state.speedMs, tokens: state.speedTokens };
 	state = proj.apply(state, step('step/start', 70000, 2, 1));
 	state = proj.apply(state, step('assistant/attempt', 70100, 2, 1, {
 		stream: [{ type: 'chunk', time: 70500, chunk: { type: 'text-delta', text: 'z' } }]
@@ -354,6 +411,8 @@ globalThis.setInterval = () => 0;
 		'失败/取消且无 reply 不制造 TPS 样本');
 	assert.strictEqual(state.turnDecodeMs, 0, '失败/取消且无 reply 不进入本轮平均时长');
 	assert.strictEqual(state.turnDecodeTokens, 0, '失败/取消且无 reply 不进入本轮平均 tokens');
+	assert.deepStrictEqual({ ms: state.speedMs, tokens: state.speedTokens }, beforeFailureSpeed,
+		'失败/取消且无 reply 不进入全会话速度累计');
 	const after = proj.apply(state, step('assistant/message', 72000, 2, 1, { message, usage: { outputTokens: 10 }, stream: [] }));
 	assert.strictEqual(JSON.stringify(after), JSON.stringify(state), '边界清掉后迟到的 message 不再计入');
 	console.log('取消的步骤：边界清空，迟到消息不计');
@@ -390,6 +449,8 @@ globalThis.setInterval = () => 0;
 	/* 极值与本轮平均同门槛：短于 300ms 的窗口都不累计。 */
 	assert.strictEqual(gate.turnDecodeMs, 0, '极短窗口不累计平均时长，实际 ' + gate.turnDecodeMs);
 	assert.strictEqual(gate.turnDecodeTokens, 0, '未通过门槛的 token 不进本轮平均，实际 ' + gate.turnDecodeTokens);
+	assert.strictEqual(gate.speedMs, 0, '极短窗口不累计全会话 speedMs');
+	assert.strictEqual(gate.speedTokens, 0, '极短窗口不累计全会话 speedTokens');
 	console.log('精度门槛 · 请求窗口 142ms / 529 tokens 不进极值或本轮平均');
 
 	/* 同样 529 tokens、请求窗口 1420ms ⇒ 373 t/s，必须进极值。 */
@@ -402,6 +463,8 @@ globalThis.setInterval = () => 0;
 	assert.ok(gate.fastestTps !== null, '请求窗口 1420ms 的 373 t/s 必须进极值');
 	assert.strictEqual(Math.round(gate.fastestTps.value), Math.round(529 / 1.42),
 		'速度 = 529 / 1.42s ≈ 373 t/s，实际 ' + Math.round(gate.fastestTps.value));
+	assert.strictEqual(gate.speedMs, 1420, '1420ms 有效样本进入全会话 speedMs');
+	assert.strictEqual(gate.speedTokens, 529, '1420ms 有效样本进入全会话 speedTokens');
 	console.log('精度门槛 · 529 tokens / 1420ms 请求窗口 ⇒ ' + Math.round(gate.fastestTps.value) + ' t/s');
 
 	/* 419ms 请求 / 265 tokens ≈ 632 t/s：真实快速样本，如实进极值（不做速度过滤）。 */
@@ -442,6 +505,8 @@ globalThis.setInterval = () => 0;
 	assert.strictEqual(edge.slowestTps.value, edge.fastestTps.value, '只有一个样本时最快=最慢');
 	assert.strictEqual(edge.turnDecodeMs, 300, '边界样本也进入本轮平均时长');
 	assert.strictEqual(edge.turnDecodeTokens, 60, '边界样本也进入本轮平均 tokens');
+	assert.strictEqual(edge.speedMs, 300, '边界样本也进入全会话 speedMs');
+	assert.strictEqual(edge.speedTokens, 60, '边界样本也进入全会话 speedTokens');
 	console.log('窗口边界 · 请求窗口 300ms/60 tokens 进极值：' + Math.round(edge.fastestTps.value) + ' t/s');
 
 	/* 极值如实反映真实样本：40 tokens / 10s 请求窗口 = 4 t/s 照实进最慢（不做 token 门槛）。 */
@@ -605,6 +670,8 @@ globalThis.setInterval = () => 0;
 	/* 极值与本轮平均采用同一采样口径；output=0 不贡献速度或平均样本。 */
 	assert.strictEqual(zeroTps.turnDecodeMs, 0, 'output=0 时不累计本轮 TPS 时长，实际 ' + zeroTps.turnDecodeMs);
 	assert.strictEqual(zeroTps.turnDecodeTokens, 0, 'output=0 时本轮平均 tokens 保持 0，实际 ' + zeroTps.turnDecodeTokens);
+	assert.strictEqual(zeroTps.speedMs, 0, 'output=0 不累计全会话 speedMs');
+	assert.strictEqual(zeroTps.speedTokens, 0, 'output=0 不累计全会话 speedTokens');
 	console.log('output=0 · 全新状态被拦：fastest/slowest 与本轮平均均保持空');
 
 	/* 【防回归对照】同一 state 紧跟正常步骤（500 tokens / 2s 请求窗口 ⇒ 250 t/s），
@@ -623,6 +690,8 @@ globalThis.setInterval = () => 0;
 	assert.strictEqual(Math.round(zeroTps.slowestTps.value), 250, '只有一个非零样本时最快=最慢');
 	assert.strictEqual(zeroTps.turnDecodeMs, 2000, '有效输出进入本轮平均请求窗口');
 	assert.strictEqual(zeroTps.turnDecodeTokens, 500, '有效输出进入本轮平均 tokens');
+	assert.strictEqual(zeroTps.speedMs, 2000, '正常步骤进入全会话 speedMs');
+	assert.strictEqual(zeroTps.speedTokens, 500, '正常步骤进入全会话 speedTokens');
 	console.log('output=0 · 同夹具的正常步骤仍算出 250 t/s');
 
 	/* 【已有非零极值后再来 output=0】原值必须原封不动，不能被 0 顶掉。
@@ -641,6 +710,8 @@ globalThis.setInterval = () => 0;
 		'output=0 不许把最慢极值锁成 0（pickSmaller 一旦见 0 就永久钉死），实际 ' + JSON.stringify(zeroTps.slowestTps));
 	assert.strictEqual(zeroTps.turnDecodeMs, 2000, 'output=0 不改变有效样本的平均请求窗口');
 	assert.strictEqual(zeroTps.turnDecodeTokens, 500, 'output=0 不改变有效样本的平均 tokens');
+	assert.strictEqual(zeroTps.speedMs, 2000, 'output=0 不改变全会话 speedMs');
+	assert.strictEqual(zeroTps.speedTokens, 500, 'output=0 不改变全会话 speedTokens');
 	console.log('output=0 · 已有极值和本轮平均均不被覆盖');
 
 	/* 【边界】outputTokens=0 且 request duration=1142ms（超过 300ms），由 output guard 排除。 */
@@ -656,6 +727,8 @@ globalThis.setInterval = () => 0;
 		'output=0 / request=1142ms 不许进最快极值，实际 ' + JSON.stringify(zeroEdge.fastestTps));
 	assert.strictEqual(zeroEdge.slowestTps, null,
 		'output=0 / request=1142ms 不许进最慢极值，实际 ' + JSON.stringify(zeroEdge.slowestTps));
+	assert.strictEqual(zeroEdge.speedMs, 0, 'output=0 不进全会话 speedMs');
+	assert.strictEqual(zeroEdge.speedTokens, 0, 'output=0 不进全会话 speedTokens');
 	console.log('output=0 · request=1142ms 虽过时长门槛，仍不进极值（output guard）');
 
 	proj.stateSchema.parse(state);

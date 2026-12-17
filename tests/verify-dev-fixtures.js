@@ -38,7 +38,7 @@ function loadClient() {
 	   所以「count > 1 的裂变聚合行」只能通过它来验证。
 	   `isPeakTime` / `DEV_FIELD_KEYS` / 各格数常量用来验 agentState 与 9 个字段的形态矩阵。 */
 	code = code.replace(marker,
-		'\t\texports.__test = { devFixture, devBalanceFixture, devToolCounts, creditsView, isPeakTime,'
+		'\t\texports.__test = { devFixture, devBalanceFixture, devToolCounts, creditsView, isPeakTime, segmentView,'
 		+ ' readSubagentRunning, nextSubagentRunning,'
 		+ ' DEV_BALANCE_ROUNDS, DEV_BALANCE_CLICK_SCENES, DEV_TOOL_ROUNDS, DEV_BUBBLE_SCENES,'
 		+ ' DEV_STATUS_SCENES, DEV_COUNTS_SCENES, DEV_TTFT_SCENES, DEV_CACHEHIT_SCENES, DEV_TPS_SCENES,'
@@ -550,6 +550,20 @@ Object.keys(sceneCount).forEach((field) => {
 	FORM.push(field + '×' + sceneCount[field]);
 });
 console.log('十 没有任何字段退化成横杠：' + FORM.join(' / '));
+
+/* 命中率极端格必须把主会话摘要也清零：摘要里的命中/未命中 token 会把比例拉离 99.99% / 0% 端点。 */
+const hitCap = scenesOf('cacheHit', 1);
+const hitZero = scenesOf('cacheHit', 2);
+assert.deepStrictEqual(deep(hitCap.sessionUsage.summaryParts), { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+	'cacheHit 第 1 格（99.99% 封顶）清空 summaryParts');
+assert.deepStrictEqual(deep(hitZero.sessionUsage.summaryParts), { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+	'cacheHit 第 2 格（0%）清空 summaryParts');
+const hitTextOf = (fx) => api.segmentView('cacheHit', {
+	usage: fx.usage, sessionUsage: fx.sessionUsage, subagent: fx.subagent
+}, (key, params) => (key === 'f_cacheHit' ? '缓存命中 ' + params.percent + '%' : '<' + key + '>')).text;
+assert.strictEqual(hitTextOf(hitCap), '缓存命中 99.99%', '开发夹具命中率封顶格仍能显示 99.99%');
+assert.strictEqual(hitTextOf(hitZero), '缓存命中 0.00%', '开发夹具命中率 0% 格仍能显示 0.00%');
+console.log('十 命中率极端格清 summaryParts：99.99% / 0.00% 端点可达');
 
 /* 圆环：4 种状态色都要出现，且**每一格都要有足够描边长度**（0% 时红色画不出来，
    用户原话「红色在哪里？」就是这么来的）。 */
