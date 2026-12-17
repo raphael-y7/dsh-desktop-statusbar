@@ -38,7 +38,7 @@ function loadClient() {
 	   所以「count > 1 的裂变聚合行」只能通过它来验证。
 	   `isPeakTime` / `DEV_FIELD_KEYS` / 各格数常量用来验 agentState 与 9 个字段的形态矩阵。 */
 	code = code.replace(marker,
-		'\t\texports.__test = { devFixture, devBalanceFixture, devToolCounts, creditsView, isPeakTime, segmentView,'
+		'\t\texports.__test = { devFixture, devBalanceFixture, devToolCounts, creditsView, isPeakTime, segmentView, meterView,'
 		+ ' readSubagentRunning, nextSubagentRunning,'
 		+ ' DEV_BALANCE_ROUNDS, DEV_BALANCE_CLICK_SCENES, DEV_TOOL_ROUNDS, DEV_BUBBLE_SCENES,'
 		+ ' DEV_STATUS_SCENES, DEV_COUNTS_SCENES, DEV_TTFT_SCENES, DEV_CACHEHIT_SCENES, DEV_TPS_SCENES,'
@@ -629,10 +629,11 @@ assert.strictEqual(api.isPeakTime(statusPeak.devSrc.now), true, 'status 第 1 �
 assert.strictEqual(statusPeak.daily.ok, true, 'status 第 1 格：活跃总览有数据（横杠那格已删）');
 assert.strictEqual(statusPeak.balance.ok, true, '点 status 不碰余额');
 assert.strictEqual(statusPeak.stats.steps > 0, true, '点 status 不把轮次步数清零');
-/* context 第 4 格是「缺口算不出」（capacity 缺 maxOutputTokens），此时余额/轮次照旧 */
+/* context 第 4 格是「缺口算不出」（capacity 为 null；缺 maxOutputTokens 现在按默认 128000 能算缺口），此时余额/轮次照旧 */
 const ctxNoNotch = scenesOfField('context', 4);
-assert.strictEqual(ctxNoNotch.capacity.maxOutputTokens, undefined,
-	'context 第 4 格：capacity 缺 maxOutputTokens（压缩点算不出 ⇒ 轨道整圈）');
+assert.strictEqual(ctxNoNotch.capacity, null, 'context 第 4 格：capacity 为 null（压缩点算不出 ⇒ 轨道整圈）');
+assert.strictEqual(api.meterView(ctxNoNotch.pressure, ctxNoNotch.breakdown, ctxNoNotch.capacity, t).compact, null,
+	'context 第 4 格：meterView 的 compact 为 null（轨道整圈）');
 assert.ok(ctxNoNotch.pressure !== null && ctxNoNotch.pressure !== undefined,
 	'context 第 4 格：占用数据仍在（不是"没数据"，只是缺口算不出）');
 assert.strictEqual(ctxNoNotch.balance.ok, true, '点 context 不碰余额');

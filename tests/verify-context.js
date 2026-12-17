@@ -15,7 +15,7 @@ const PLUGIN = path.join(__dirname, '..', 'lib', 'client.js');
 let code = fs.readFileSync(PLUGIN, 'utf8');
 const marker = '\t\texports.apply = apply;';
 code = code.replace(marker,
-	'\t\texports.__test = { contextOccupancy, formatTokensExact, meterView, dashMeter, resolveMeterHold, segmentView, segmentText, contextRing, SEGMENTS };\n' + marker);
+	'\t\texports.__test = { contextOccupancy, formatTokensExact, meterView, compactPercent, dashMeter, resolveMeterHold, segmentView, segmentText, contextRing, SEGMENTS };\n' + marker);
 
 const fakeWindow = {
 	localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
@@ -195,10 +195,23 @@ console.log('= 状态段：只出峰谷文字，圆环改由独立开关控制')
 assert.strictEqual(api.SEGMENTS.filter((seg) => seg.id === 'tokens')[0], undefined, 'token 计数段已从字段表移除');
 const contextMeter = api.meterView(baseSrc.pressure, baseSrc.breakdown, null, t);
 assert.strictEqual(contextMeter.percent, 62, '圆环与面板同一口径（62%）');
-/* 压缩点：给了窗口 + 本次输出上限就算得出触发点（1M 窗口 / 384K 输出 → 550,464，即 55.0464%） */
+/* 压缩点：窗口必填；显式输出上限优先（1M 窗口 / 384K 输出 → 550,464，即 55.0464%） */
 const withCapacity = api.meterView(baseSrc.pressure, baseSrc.breakdown, { contextWindow: 1000000, maxOutputTokens: 384000 }, t);
 assert.ok(Math.abs(withCapacity.compact - 55.0464) < 1e-6, '压缩点百分比，实际 ' + withCapacity.compact);
 assert.strictEqual(contextMeter.compact, null, '没有 capacity 时压缩点为空（圆环上不开缺口）');
+/* 3.1.2：maxOutputTokens 缺失时按 DSH 默认 128000 算缺口；显式值仍优先；capacity 无效仍 null */
+const defaultOutput1m = api.compactPercent({ contextWindow: 1000000 });
+assert.ok(Math.abs(defaultOutput1m - 80) < 1e-9, '1,000,000 窗口 + 默认 128000 输出 → 80%，实际 ' + defaultOutput1m);
+const defaultOutput272 = api.compactPercent({ contextWindow: 272000 });
+const want272 = (272000 - 128000 - 65536) / 272000 * 100;
+assert.ok(Math.abs(defaultOutput272 - want272) < 1e-9, '272,000 窗口 + 默认 128000 输出 → 约 28.85%，实际 ' + defaultOutput272);
+const defaultCapacityMeter = api.meterView(baseSrc.pressure, baseSrc.breakdown, { contextWindow: 1000000 }, t);
+assert.ok(Math.abs(defaultCapacityMeter.compact - 80) < 1e-9, 'meterView 缺 maxOutputTokens 也按默认算 80%');
+assert.ok(Math.abs(api.compactPercent({ contextWindow: 1000000, maxOutputTokens: 384000 }) - 55.0464) < 1e-6,
+	'显式 maxOutputTokens 仍以其为准（384000 → 55.0464，不是默认的 80）');
+[null, undefined, {}, { contextWindow: 0 }, { contextWindow: -1 }, { contextWindow: '1000000' }, { maxOutputTokens: 384000 }].forEach((capacity) => {
+	assert.strictEqual(api.compactPercent(capacity), null, 'capacity 无效仍 null：' + JSON.stringify(capacity));
+});
 console.log('= 圆环带上下文占用气泡；压缩点随模型自适应；token 计数段已并入总计，峰谷可点');
 
 /* ------------------------------------------------------------- 圆环几何 */
