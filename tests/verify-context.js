@@ -199,16 +199,24 @@ assert.strictEqual(contextMeter.percent, 62, '圆环与面板同一口径（62%�
 const withCapacity = api.meterView(baseSrc.pressure, baseSrc.breakdown, { contextWindow: 1000000, maxOutputTokens: 384000 }, t);
 assert.ok(Math.abs(withCapacity.compact - 55.0464) < 1e-6, '压缩点百分比，实际 ' + withCapacity.compact);
 assert.strictEqual(contextMeter.compact, null, '没有 capacity 时压缩点为空（圆环上不开缺口）');
-/* 3.1.2：maxOutputTokens 缺失时按 DSH 默认 128000 算缺口；显式值仍优先；capacity 无效仍 null */
-const defaultOutput1m = api.compactPercent({ contextWindow: 1000000 });
-assert.ok(Math.abs(defaultOutput1m - 80) < 1e-9, '1,000,000 窗口 + 默认 128000 输出 → 80%，实际 ' + defaultOutput1m);
-const defaultOutput272 = api.compactPercent({ contextWindow: 272000 });
-const want272 = (272000 - 128000 - 65536) / 272000 * 100;
-assert.ok(Math.abs(defaultOutput272 - want272) < 1e-9, '272,000 窗口 + 默认 128000 输出 → 约 28.85%，实际 ' + defaultOutput272);
+/* 3.1.3：maxOutputTokens 缺失按 0（无输出预留）算缺口；显式 number 仍优先；负值/无效容量仍 null */
+const noOutput1m = api.compactPercent({ contextWindow: 1000000 });
+assert.ok(Math.abs(noOutput1m - 80) < 1e-9, '1,000,000 窗口 + 无输出预留 → 80%，实际 ' + noOutput1m);
+const noOutput272 = api.compactPercent({ contextWindow: 272000 });
+assert.ok(Math.abs(noOutput272 - 75.90588235294118) < 1e-9,
+	'272,000 窗口 + 无输出预留（默认 ratio 0.8 / headroom 65536）→ 75.905882...%，实际 ' + noOutput272);
+const nullOutput272 = api.compactPercent({ contextWindow: 272000, maxOutputTokens: null });
+assert.ok(Math.abs(nullOutput272 - 75.90588235294118) < 1e-9,
+	'272,000 窗口 + maxOutputTokens=null → 75.905882...%，实际 ' + nullOutput272);
 const defaultCapacityMeter = api.meterView(baseSrc.pressure, baseSrc.breakdown, { contextWindow: 1000000 }, t);
-assert.ok(Math.abs(defaultCapacityMeter.compact - 80) < 1e-9, 'meterView 缺 maxOutputTokens 也按默认算 80%');
+assert.ok(Math.abs(defaultCapacityMeter.compact - 80) < 1e-9, 'meterView 缺 maxOutputTokens 也按 0 输出预留算 80%');
 assert.ok(Math.abs(api.compactPercent({ contextWindow: 1000000, maxOutputTokens: 384000 }) - 55.0464) < 1e-6,
-	'显式 maxOutputTokens 仍以其为准（384000 → 55.0464，不是默认的 80）');
+	'显式 maxOutputTokens 仍以其为准（384000 → 55.0464，不是 80）');
+const explicit128k272 = api.compactPercent({ contextWindow: 272000, maxOutputTokens: 128000 });
+assert.ok(Math.abs(explicit128k272 - 28.847058823529416) < 1e-9,
+	'272,000 窗口 + 显式 128000 输出 → 28.847058...%，实际 ' + explicit128k272);
+assert.strictEqual(api.compactPercent({ contextWindow: 1000000, maxOutputTokens: -1 }), null,
+	'maxOutputTokens 为负仍返回 null');
 [null, undefined, {}, { contextWindow: 0 }, { contextWindow: -1 }, { contextWindow: '1000000' }, { maxOutputTokens: 384000 }].forEach((capacity) => {
 	assert.strictEqual(api.compactPercent(capacity), null, 'capacity 无效仍 null：' + JSON.stringify(capacity));
 });
@@ -216,7 +224,13 @@ assert.ok(Math.abs(api.compactPercent({ contextWindow: 1000000, maxOutputTokens:
 const ratioHalf = api.compactPercent({ contextWindow: 1000000, maxOutputTokens: 384000, thresholdRatio: 0.5, headroomTokens: 65536 });
 assert.ok(Math.abs(ratioHalf - 50) < 1e-9, 'thresholdRatio=0.5 → 50%，实际 ' + ratioHalf);
 const ratioHalfNoOutput = api.compactPercent({ contextWindow: 1000000, thresholdRatio: 0.5 });
-assert.ok(Math.abs(ratioHalfNoOutput - 50) < 1e-9, 'thresholdRatio=0.5 + 默认 128000 输出 → 50%，实际 ' + ratioHalfNoOutput);
+assert.ok(Math.abs(ratioHalfNoOutput - 50) < 1e-9, 'thresholdRatio=0.5 + 无输出预留 → 50%，实际 ' + ratioHalfNoOutput);
+const ratioHalf272NoOutput = api.compactPercent({ contextWindow: 272000, thresholdRatio: 0.5 });
+assert.ok(Math.abs(ratioHalf272NoOutput - 50) < 1e-9,
+	'272,000 窗口 + thresholdRatio=0.5 + 无输出预留 → 50%（截图会话口径），实际 ' + ratioHalf272NoOutput);
+const ratioHalf272Output = api.compactPercent({ contextWindow: 272000, thresholdRatio: 0.5, maxOutputTokens: 128000 });
+assert.ok(Math.abs(ratioHalf272Output - 28.847058823529416) < 1e-9,
+	'272,000 窗口 + thresholdRatio=0.5 + 显式 128000 输出 → 28.847058...%，实际 ' + ratioHalf272Output);
 const headroomChanged = api.compactPercent({ contextWindow: 1000000, maxOutputTokens: 384000, thresholdRatio: 0.8, headroomTokens: 200000 });
 assert.ok(Math.abs(headroomChanged - 41.6) < 1e-9, 'headroomTokens=200000 → 41.6%，实际 ' + headroomChanged);
 const dynamicMeter = api.meterView(baseSrc.pressure, baseSrc.breakdown, { contextWindow: 1000000, maxOutputTokens: 384000, thresholdRatio: 0.5, headroomTokens: 65536 }, t);
@@ -229,7 +243,7 @@ assert.ok(Math.abs(dynamicMeter.compact - 50) < 1e-9, 'meterView 的 compact 也
 	assert.ok(Math.abs(api.compactPercent({ contextWindow: 1000000, maxOutputTokens: 384000, headroomTokens: bad }) - 55.0464) < 1e-6,
 		'headroomTokens 非法 → 回退 65536 默认：' + String(bad));
 });
-console.log('= 3.1.3 动态压缩阈值：thresholdRatio 0.5 → 50%；headroom 200000 → 41.6%；非法值回退默认');
+console.log('= 3.1.3 动态压缩阈值：thresholdRatio 0.5 → 50%；headroom 200000 → 41.6%；缺 maxOutputTokens 按 0（272K 默认 75.91%）；非法值回退默认');
 
 /* 3.1.3 冷启动兜底：contextBreakdown 三项之和 → meterView（35% 锚点） */
 const coldFallback = api.meterBreakdownFallback({ systemTokens: 6163, toolsTokens: 10656, messageTokens: 77220 }, 272000, null, t);

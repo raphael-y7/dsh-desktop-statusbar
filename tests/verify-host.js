@@ -446,6 +446,13 @@ globalThis.setInterval = () => 0;
 	capacityProj.wire.viewSchema.parse(capacityWire);
 	assert.strictEqual(capacityWire.updatedAt, undefined, 'sessionCapacity wire 视图不带 updatedAt（客户端从不读）');
 	assert.strictEqual(capacityWire.contextWindow, 128000, 'sessionCapacity wire 保留 contextWindow');
+	/* request/header 是完整快照：config.maxTokens 缺失时不能沿用旧值（切模型后残留） */
+	capacityState = capacityProj.apply(capacityState, { type: 'request/header', time: Date.now(), data: { header: { config: { maxTokens: 384000 } } } });
+	assert.strictEqual(capacityProj.wire.view(capacityState).maxOutputTokens, 384000, 'header 带 maxTokens=384000 → 投影 384000');
+	capacityState = capacityProj.apply(capacityState, { type: 'request/header', time: Date.now(), data: { header: { config: { provider: 'p', model: 'm' } } } });
+	capacityProj.stateSchema.parse(capacityState);
+	assert.strictEqual(capacityProj.wire.view(capacityState).maxOutputTokens, null,
+		'后续 header 缺 maxTokens → maxOutputTokens 置 null（不保留旧值 384000）');
 	/* 3.1.3 动态压缩阈值投影：thresholdRatio / headroomTokens 从当前 session 的 compaction
 	   服务 ResolvedConfig 取；modelPolicies 按当前 request 的 provider/model 精确覆盖。 */
 	assert.strictEqual(capacityProj.stateVersion, 3, 'sessionCapacity stateVersion 升到 3');
@@ -494,7 +501,7 @@ globalThis.setInterval = () => 0;
 	assert.strictEqual(capNoAgentWire.headroomTokens, null, '无 live agent → headroomTokens null（客户端回退默认）');
 	fakeServices.agents = undefined;
 	fakeServices.agentPresets = undefined;
-	console.log('3.1.3 动态压缩阈值投影：thresholdRatio 0.5 → 50% · modelPolicies 精确覆盖 · preset 切换 · stateVersion 3');
+	console.log('3.1.3 动态压缩阈值投影：thresholdRatio 0.5 → 50% · modelPolicies 精确覆盖 · preset 切换 · maxTokens 缺失置 null · stateVersion 3');
 	const progressWire = progressProj.wire.view(progress);
 	progressProj.wire.viewSchema.parse(progressWire);
 	assert.strictEqual(progressWire.compactTurn, undefined, 'progress wire 视图不带 compactTurn');
