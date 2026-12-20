@@ -19,10 +19,28 @@
   },
   {
     "vendorId": "google",
-    "vendorLabel": "Google Gemini",
+    "vendorLabel": "Google",
     "model": "Gemini 4 Neon (Xhigh)",
     "aaModelSlug": "gemini-4-neon",
     "aaIndex": 61.5497642907825,
+    "source": "https://artificialanalysis.ai/leaderboards/models",
+    "verifiedAt": "2026-12-13"
+  },
+  {
+    "vendorId": "deepseek",
+    "vendorLabel": "DeepSeek",
+    "model": "DeepSeek V4.1 Flash 1214 (Max)",
+    "aaModelSlug": "deepseek-v4-1-flash",
+    "aaIndex": 40.6424255197576,
+    "source": "https://artificialanalysis.ai/leaderboards/models",
+    "verifiedAt": "2026-12-17"
+  },
+  {
+    "vendorId": "alibaba",
+    "vendorLabel": "Alibaba",
+    "model": "Qwen4 Max",
+    "aaModelSlug": "qwen4-max",
+    "aaIndex": 42.7904442277464,
     "source": "https://artificialanalysis.ai/leaderboards/models",
     "verifiedAt": "2026-12-13"
   },
@@ -37,7 +55,7 @@
   },
   {
     "vendorId": "moonshot",
-    "vendorLabel": "月之暗面 Kimi",
+    "vendorLabel": "Moonshot",
     "model": "Kimi K3.1 Pro",
     "aaModelSlug": "kimi-k3-1-pro",
     "aaIndex": 46.553633775429,
@@ -46,7 +64,7 @@
   },
   {
     "vendorId": "muse",
-    "vendorLabel": "Muse (Meta)",
+    "vendorLabel": "Meta",
     "model": "Muse Wonder (Max)",
     "aaModelSlug": "muse-wonder",
     "aaIndex": 43.7263377513583,
@@ -54,17 +72,8 @@
     "verifiedAt": "2026-12-13"
   },
   {
-    "vendorId": "alibaba",
-    "vendorLabel": "阿里云通义千问",
-    "model": "Qwen4 Max",
-    "aaModelSlug": "qwen4-max",
-    "aaIndex": 42.7904442277464,
-    "source": "https://artificialanalysis.ai/leaderboards/models",
-    "verifiedAt": "2026-12-13"
-  },
-  {
     "vendorId": "zhipu",
-    "vendorLabel": "智谱 GLM",
+    "vendorLabel": "Zhipu",
     "model": "GLM-5.4 (Max)",
     "aaModelSlug": "glm-5-4",
     "aaIndex": 41.6819477980116,
@@ -72,17 +81,8 @@
     "verifiedAt": "2026-12-13"
   },
   {
-    "vendorId": "deepseek",
-    "vendorLabel": "DeepSeek",
-    "model": "DeepSeek V4.1 Flash 1214 (Max)",
-    "aaModelSlug": "deepseek-v4-1-flash",
-    "aaIndex": 40.6424255197576,
-    "source": "https://artificialanalysis.ai/leaderboards/models",
-    "verifiedAt": "2026-12-17"
-  },
-  {
     "vendorId": "xai",
-    "vendorLabel": "xAI Grok",
+    "vendorLabel": "xAI",
     "model": "Grok 4.7 (Xhigh)",
     "aaModelSlug": "grok-4-7",
     "aaIndex": 35.3663261006589,
@@ -91,7 +91,7 @@
   },
   {
     "vendorId": "xiaomi",
-    "vendorLabel": "小米 MiMo",
+    "vendorLabel": "Xiaomi",
     "model": "MiMo-V2.6-Pro",
     "aaModelSlug": "mimo-v2-6-pro",
     "aaIndex": 29.9402883598371,

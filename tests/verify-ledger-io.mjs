@@ -479,6 +479,103 @@ async function main() {
     ok('G 同日非 CNY 只读一次汇率')
   }
 
+  /* ------------------------------------------------------------ H */
+  {
+    /* H1：daily 扫描写盘失败（ENOSPC）→ 不能返回 ok:true */
+    const home = tempHome('daily-write-fail')
+    const handler = await loadHost(home, 'daily-write-fail')
+    await expectDaily(handler)
+    writeSessionLog(home, 'io-write-fail', [usageEvent(1, 'deepseek-flash', EVENT_AT)])
+    const beforeText = fs.readFileSync(ledgerFileOf(home), 'utf8')
+    const restore = patchFs('fs', 'writeFileSync', (original) => function patched(file, ...args) {
+      if (String(file).endsWith('usage-ledger.json.tmp') === true) {
+        const error = new Error('ENOSPC: no space left on device, write')
+        error.code = 'ENOSPC'
+        throw error
+      }
+      return original.call(this, file, ...args)
+    })
+    try {
+      const failed = await expectDaily(handler)
+      assert.equal(failed.body.ok, false, 'H1 daily 写盘失败不得 200 ok:true')
+      assert.equal(failed.body.reason, 'ledger-failed', 'H1 daily 写盘失败 reason=ledger-failed')
+      assert.equal(fs.readFileSync(ledgerFileOf(home), 'utf8'), beforeText, 'H1 写盘失败时磁盘台账不变')
+    } finally {
+      restore()
+    }
+    const retried = await expectDaily(handler)
+    assert.equal(retried.body.ok, true, 'H1 写盘恢复后 daily 成功')
+    const dayAfter = dayOf(retried.body, DAY)
+    assert.ok(dayAfter !== undefined && dayAfter.calls === 1, 'H1 恢复后只记一次，实际 ' + JSON.stringify(dayAfter === undefined ? null : dayAfter.calls))
+    ok('H1 daily 写盘失败不发布 200 ok:true，恢复后重试成功')
+  }
+  {
+    /* H2：readLedger 迁移写回失败 → daily 返回 ledger-failed，不假装成功 */
+    const home = tempHome('migrate-write-fail')
+    const handler = await loadHost(home, 'migrate-write-fail')
+    await expectDaily(handler)
+    writeJson(ledgerFileOf(home), ledgerOf({
+      version: 1,
+      updatedAt: Date.now() - 3600 * 1000,
+      days: { [DAY]: dayBucket({ input: 1000, calls: 1, cost: 5 }) },
+    }))
+    const beforeText = fs.readFileSync(ledgerFileOf(home), 'utf8')
+    const restore = patchFs('fs', 'writeFileSync', (original) => function patched(file, ...args) {
+      if (String(file).endsWith('usage-ledger.json.tmp') === true) {
+        const error = new Error('ENOSPC: no space left on device, write')
+        error.code = 'ENOSPC'
+        throw error
+      }
+      return original.call(this, file, ...args)
+    })
+    try {
+      const failed = await expectDaily(handler)
+      assert.equal(failed.body.ok, false, 'H2 迁移写回失败不得 200 ok:true')
+      assert.equal(failed.body.reason, 'ledger-failed', 'H2 迁移写回失败 reason=ledger-failed')
+      assert.equal(fs.readFileSync(ledgerFileOf(home), 'utf8'), beforeText, 'H2 迁移写回失败时旧台账字节不变')
+    } finally {
+      restore()
+    }
+    const retried = await expectDaily(handler)
+    assert.equal(retried.body.ok, true, 'H2 写盘恢复后 daily 成功')
+    assert.equal(readJson(ledgerFileOf(home)).version, 4, 'H2 恢复后迁移落盘到 v4')
+    ok('H2 readLedger 迁移写回失败不发布 200 ok:true')
+  }
+  {
+    /* H3：主账坏 + 备份恢复写回失败 → daily 返回 ledger-failed，不覆盖原文件 */
+    const home = tempHome('backup-write-fail')
+    const handler = await loadHost(home, 'backup-write-fail')
+    await expectDaily(handler)
+    writeJson(backupFileOf(home), ledgerOf({
+      version: 3,
+      updatedAt: Date.now() - 3600 * 1000,
+      days: { [DAY]: dayBucket({ input: 1000, calls: 1, cost: 9 }) },
+    }))
+    fs.writeFileSync(ledgerFileOf(home), '[]', 'utf8')
+    const beforeBak = fs.readFileSync(backupFileOf(home), 'utf8')
+    const restore = patchFs('fs', 'writeFileSync', (original) => function patched(file, ...args) {
+      if (String(file).endsWith('usage-ledger.json.tmp') === true) {
+        const error = new Error('ENOSPC: no space left on device, write')
+        error.code = 'ENOSPC'
+        throw error
+      }
+      return original.call(this, file, ...args)
+    })
+    try {
+      const failed = await expectDaily(handler)
+      assert.equal(failed.body.ok, false, 'H3 备份恢复写回失败不得 200 ok:true')
+      assert.equal(failed.body.reason, 'ledger-failed', 'H3 备份恢复写回失败 reason=ledger-failed')
+      assert.equal(fs.readFileSync(backupFileOf(home), 'utf8'), beforeBak, 'H3 备份字节不变')
+      assert.equal(fs.readFileSync(ledgerFileOf(home), 'utf8'), '[]', 'H3 主账未被半恢复覆盖')
+    } finally {
+      restore()
+    }
+    const retried = await expectDaily(handler)
+    assert.equal(retried.body.ok, true, 'H3 写盘恢复后 daily 成功')
+    assert.equal(readJson(ledgerFileOf(home)).days[DAY].cost, 9, 'H3 恢复后从备份修复出 ¥9')
+    ok('H3 readLedger 备份恢复写回失败不发布 200 ok:true')
+  }
+
   console.log('\nLEDGER IO CHECKS PASSED (' + results.length + ' 组)')
 }
 

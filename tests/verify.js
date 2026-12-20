@@ -31,17 +31,17 @@ const MESSY_SEGMENTS = ['cost', 'sessionTime', 'status', 'counts'];
 /* 官方模型目录数据（docs/official-models.json）：价格库播种 / 目录卡 / 恢复默认的期望来源 */
 const OFFICIAL_CATALOG = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'official-models.json'), 'utf8'));
 const OFFICIAL_VENDORS = OFFICIAL_CATALOG.vendors;
-/* 厂商默认顺序 = docs/vendor-intelligence-order.json（Artificial Analysis 智力指数，只算公开可用模型）：
+/* 厂商默认顺序 = docs/vendor-intelligence-order.json（3.1.3 常用排序：前五固定，其余沿用旧序）：
    那份数据是顺序的唯一来源，客户端内嵌的 MODEL_MANUFACTURERS 与目录分组都必须跟着它。 */
-const AA_VENDOR_ORDER = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'vendor-intelligence-order.json'), 'utf8'))
+const VENDOR_ORDER = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'vendor-intelligence-order.json'), 'utf8'))
 	.map((one) => one.vendorId);
-assert.deepStrictEqual(AA_VENDOR_ORDER, [
-	'anthropic', 'openai', 'google', 'minimax', 'moonshot', 'muse', 'alibaba', 'zhipu', 'deepseek', 'xai', 'xiaomi'
-], 'AA 厂商顺序 2026-12-17 重排：DeepSeek 第 9，xAI 第 10');
+assert.deepStrictEqual(VENDOR_ORDER, [
+	'anthropic', 'openai', 'google', 'deepseek', 'alibaba', 'minimax', 'moonshot', 'muse', 'zhipu', 'xai', 'xiaomi'
+], '3.1.3 厂商常用排序：前五 anthropic, openai, google, deepseek, alibaba 固定');
 const OFFICIAL_NAMES = [];
-	/* 名字顺序按 AA 厂商顺序展开（= 内嵌 MODEL_PRESENTATION 的键序）：
+	/* 名字顺序按厂商默认顺序展开（= 内嵌 MODEL_PRESENTATION 的键序）：
 	   「恢复默认」的 modelOrder 就是按目录键序追加的，顺序期望必须同源 */
-	AA_VENDOR_ORDER.forEach((id) => {
+	VENDOR_ORDER.forEach((id) => {
 		OFFICIAL_VENDORS.filter((one) => one.id === id)[0].models.forEach((model) => { OFFICIAL_NAMES.push(model.name); });
 	});
 const catalogTierOf = (tier) => ({
@@ -2006,10 +2006,10 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 		});
 	});
 	assert.strictEqual(api.PRICE_VERSION, 11, '价格库迁移版本应为 11（v4 播种 / v5 清理 / v6 补播 / v7 基准价 / v8 补 Fable 5.2 / v10 补 GPT-6.2 / v11 补 13 个 Qwen 主模型）');
-	assert.deepStrictEqual(catalogPlain(api.MODEL_MANUFACTURERS), AA_VENDOR_ORDER,
-		'厂商顺序必须 = AA 智力指数顺序（docs/vendor-intelligence-order.json）');
+	assert.deepStrictEqual(catalogPlain(api.MODEL_MANUFACTURERS), VENDOR_ORDER,
+		'厂商顺序必须 = 3.1.3 常用排序（docs/vendor-intelligence-order.json）');
 	assert.deepStrictEqual(catalogPlain(api.MODEL_MANUFACTURERS).slice().sort(), OFFICIAL_VENDORS.map((one) => one.id).sort(),
-		'AA 顺序里的厂商集合必须与官方目录数据一致（不许漏也不许多）');
+		'常用排序里的厂商集合必须与官方目录数据一致（不许漏也不许多）');
 	assert.deepStrictEqual(catalogPlain(api.MODEL_PRESENTATION), catalogExpected,
 		'内嵌目录必须与 docs/official-models.json 逐字段一致');
 	assert.strictEqual(OFFICIAL_NAMES.length, Object.keys(api.MODEL_PRESENTATION).length,
@@ -2069,13 +2069,13 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 		throw new Error('unexpected require: ' + name);
 	}).__test;
 	const saved3 = () => JSON.parse(store3.get(CONFIG_KEY)).models;
-	assert.deepStrictEqual(catalogPlain(api3.snapshot().catalogOrder), AA_VENDOR_ORDER.concat(['__custom']),
-		'旧配置没有 catalogOrder → 默认补齐（' + AA_VENDOR_ORDER.length + ' 厂商 + 自定义组末尾）');
-	assert.deepStrictEqual(catalogPlain(api3.DEFAULT_CATALOG_ORDER), AA_VENDOR_ORDER.concat(['__custom']),
+	assert.deepStrictEqual(catalogPlain(api3.snapshot().catalogOrder), VENDOR_ORDER.concat(['__custom']),
+		'旧配置没有 catalogOrder → 默认补齐（' + VENDOR_ORDER.length + ' 厂商 + 自定义组末尾）');
+	assert.deepStrictEqual(catalogPlain(api3.DEFAULT_CATALOG_ORDER), VENDOR_ORDER.concat(['__custom']),
 		'DEFAULT_CATALOG_ORDER 应等于厂商顺序 + __custom');
 	const normalizedOrder = toHost(api3.normalizeCatalogOrder(['zhipu', 'unknown', 'zhipu', '__custom', 'deepseek']));
 	assert.deepStrictEqual(normalizedOrder.slice(0, 3), ['zhipu', '__custom', 'deepseek'], 'catalogOrder 迁移保留用户顺序');
-	assert.strictEqual(normalizedOrder.length, AA_VENDOR_ORDER.length + 1, 'catalogOrder 覆盖 ' + AA_VENDOR_ORDER.length + ' 厂商 + __custom');
+	assert.strictEqual(normalizedOrder.length, VENDOR_ORDER.length + 1, 'catalogOrder 覆盖 ' + VENDOR_ORDER.length + ' 厂商 + __custom');
 	assert.strictEqual(normalizedOrder.indexOf('unknown'), -1, 'catalogOrder 丢弃未知项');
 	assert.strictEqual(normalizedOrder.filter((id) => id === 'zhipu').length, 1, 'catalogOrder 去重');
 	const seeded = api3.snapshot().models;
@@ -2396,12 +2396,12 @@ console.log('价格库交互：折叠 / 峰谷 / 草稿 / 顺序全部通过');
 		'v11 补播：qwen3.8-max 官网价 12/1.5/15/36 正确');
 	console.log('v11 补播：priceVersion 10 老用户自动出现 13 个 Qwen 主模型，旧三项与用户改价不被覆盖');
 
-	/* ③ 目录渲染：11 厂商按 AA 智力指数排序、每个官方模型直接是价格卡，没有可点名字 */
+	/* ③ 目录渲染：11 厂商按常用排序、每个官方模型直接是价格卡，没有可点名字 */
 	const hooks3 = makeHooks();
 	const catalogTree = withHooks(hooks3, () => api3.SettingsSection(props));
 	const catalogVendors = collectByClass(catalogTree, 'dsb-catalog-vendor');
-	assert.deepStrictEqual(catalogVendors.map((one) => one.props.key), AA_VENDOR_ORDER.concat(['__custom']),
-		'目录按 AA 智力指数顺序分组（自定义组在最后）');
+	assert.deepStrictEqual(catalogVendors.map((one) => one.props.key), VENDOR_ORDER.concat(['__custom']),
+		'目录按常用排序分组（自定义组在最后）');
 	assert.strictEqual(collectByClass(catalogTree, 'dsb-catalog-pick').length, 0, '目录里不再有可点模型名');
 	/* 用户第 8 轮：目录标题与「N 个模型」计数一并删掉 */
 	assert.strictEqual(collectByClass(catalogTree, 'dsb-catalog-title').length, 0, '「官方模型目录」标题已删除');
@@ -3617,6 +3617,15 @@ assert.ok(manyHold.seen.size <= 8000, '已结算指纹集合必须有上限（SE
 assert.strictEqual(manyTick.money, 9000, '9000 条 × ¥1.00 = ¥9000，金额不受上限影响，实际 ' + manyTick.money);
 console.log('总计记账：9000 条调用后指纹集合仍 ≤ 8000，金额正确 ¥9000.00');
 
+/* ---- 场景 6b：全 0 失败 attempt 同样受 SEEN_LIMIT 约束（3.1.1 client S5）---- */
+const zeroCalls = [];
+for (let i = 0; i < 9000; i += 1) zeroCalls.push(tickCall(TICK_OFF + i * 1000, 'deepseek-flash', 0));
+const zeroHold = tickHold();
+const zeroTick = tickCost(zeroHold, { calls: zeroCalls });
+assert.ok(zeroHold.seen.size <= 8000, '全 0 attempt 的指纹集合也必须有上限（SEEN_LIMIT=8000），实际 ' + zeroHold.seen.size);
+assert.strictEqual(zeroTick.money, null, '全 0 attempt 不算成功计费（仍给横杠），实际 ' + zeroTick.text);
+console.log('总计记账：9000 条全 0 attempt 后指纹集合仍 ≤ 8000，不计费');
+
 /* ---- 场景 7：指纹上限的**跨拍**行为（上限真正的作用在下一拍）----
    关键前提：**单拍喂入的调用数不可能超过 MAX_CALLS(4000)** —— host 的 calls 就是那个上限。
    而 SEEN_LIMIT=8000 正好是它的两倍，所以「这一拍还在窗口里的调用」的指纹永远不会被淘汰，
@@ -3647,4 +3656,3 @@ assert.strictEqual(textOf(quietTree).indexOf('更新节假峰谷'), -1, '设置�
 assert.strictEqual(textOf(quietTree).indexOf('已写入'), -1, '设置页不再出现节假日状态文案');
 console.log('节假日：设置页按钮与状态文案已删除（改为每年 12/31 自动更新）');
 console.log('\nALL CHECKS PASSED');
-

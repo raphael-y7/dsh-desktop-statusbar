@@ -1,6 +1,6 @@
-# 官方模型价格参考（3.1.2，数据快照 2026-12-17）
+# 官方模型价格参考（3.1.3，数据快照 2026-12-17）
 
-本表列出插件 3.1.2 的默认单价和厂商公布的额外计价条件，覆盖 11 家厂商共 48 款模型。厂商名称采用插件界面的英文短名，厂商顺序与厂商内顺序都和价格库默认顺序相同。机器可读版本见 [official-models.json](official-models.json)，厂商默认排序依据见 [vendor-intelligence-order.md](vendor-intelligence-order.md)。
+本表列出插件 3.1.3 的默认单价和厂商公布的额外计价条件，覆盖 11 家厂商共 48 款模型。厂商名称采用插件界面的英文短名。厂商顺序按常用排序（前五固定为 Anthropic、OpenAI、Google、DeepSeek、Alibaba，其余沿用旧序），厂商内顺序仍按 AA 指数/既有规则。机器可读版本见 [official-models.json](official-models.json)，厂商默认排序参考见 [vendor-intelligence-order.md](vendor-intelligence-order.md)。
 
 ## 读表说明
 
@@ -12,6 +12,7 @@
 - 超长上下文行和备注里的批量折扣、加速倍率、其他缓存时长仅供查阅。阶梯价按表中备注默认档，插件默认使用表中常规价或峰谷价，不按上下文长度自动切换价格。
 - 核实日期是该行价格在官方页面核对的日期。本目录数据的快照日期为 2026-12-17。
 - 标注「推定」的字段依据同价声明换算，具体依据见该行备注。
+- DeepSeek 在简体中文新装 / 人民币默认下沿用内嵌 CNY 参考价（不是下表 USD 原值按汇率折算）：`deepseek-flash` 峰时 2 / 0.04 / 0 / 8、谷时 1 / 0.02 / 0 / 4；`deepseek-v4-pro` 峰时 9 / 0.3 / 0 / 27、谷时 4.5 / 0.15 / 0 / 13.5（元/百万 tokens）。切到 USD 或按官网原币时使用下表官方 USD 价。
 
 ## 厂商汇总
 
@@ -20,12 +21,12 @@
 | 1 | Anthropic | `anthropic` | 5 | https://platform.claude.com/docs/en/about-claude/pricing |
 | 2 | OpenAI | `openai` | 7 | https://platform.openai.com/docs/pricing |
 | 3 | Google | `google` | 4 | https://ai.google.dev/gemini-api/docs/pricing |
-| 4 | MiniMax | `minimax` | 1 | https://platform.minimax.cn/docs/pricing/overview |
-| 5 | Moonshot | `moonshot` | 3 | https://platform.moonshot.cn/docs/pricing |
-| 6 | Meta | `muse` | 2 | https://dev.meta.ai/docs/pricing-rate-limits |
-| 7 | Alibaba | `alibaba` | 16 | https://help.aliyun.com/zh/model-studio/model-pricing |
-| 8 | Zhipu | `zhipu` | 4 | https://docs.bigmodel.cn/cn/guide/start/pricing |
-| 9 | DeepSeek | `deepseek` | 2 | https://api-docs.deepseek.com/quick_start/pricing/ |
+| 4 | DeepSeek | `deepseek` | 2 | https://api-docs.deepseek.com/quick_start/pricing/ |
+| 5 | Alibaba | `alibaba` | 16 | https://help.aliyun.com/zh/model-studio/model-pricing |
+| 6 | MiniMax | `minimax` | 1 | https://platform.minimax.cn/docs/pricing/overview |
+| 7 | Moonshot | `moonshot` | 3 | https://platform.moonshot.cn/docs/pricing |
+| 8 | Meta | `muse` | 2 | https://dev.meta.ai/docs/pricing-rate-limits |
+| 9 | Zhipu | `zhipu` | 4 | https://docs.bigmodel.cn/cn/guide/start/pricing |
 | 10 | xAI | `xai` | 1 | https://docs.x.ai/docs/pricing |
 | 11 | Xiaomi | `xiaomi` | 3 | https://mimo.mi.com/static/docs/price/pay-as-you-go.md |
 
@@ -67,34 +68,20 @@
 | `gemini-4-hydrogen` | 常规 | USD | 1.5 | 0.075 | — | 7.5 |  | 2026-12-13 | https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-hydrogen/ |
 | `gemini-4-argon` | 常规 | USD | 4 | 0.2 | — | 20 | 仅付费层（无免费额度）。仅支持隐式缓存。 | 2026-12-13 | https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-argon/ |
 
-## 4. MiniMax
+## 4. DeepSeek
 
-官方来源为 <https://platform.minimax.cn/docs/pricing/overview>。保留条目为 MiniMax-M4，共 1 条。
+官方来源为 <https://api-docs.deepseek.com/quick_start/pricing/>。保留条目为 deepseek-flash、deepseek-v4-pro，共 2 条。
 
-| 模型（API 名） | 档位 | 币种 | input | cacheRead | cacheWrite | output | 备注 | 核实日期 | 来源 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `MiniMax-M4` | 常规 | CNY | 5 | 0.3 | — | 20 |  | 2026-12-13 | https://platform.minimax.cn/docs/pricing/overview |
-
-## 5. Moonshot
-
-官方来源为 <https://platform.moonshot.cn/docs/pricing>。保留条目为 K3.1 Pro（含 highspeed）、K3，共 3 条。
+简体中文新装或人民币默认下，插件沿用内嵌 CNY 参考价（`deepseek-flash` 峰 2 / 0.04 / 0 / 8、谷 1 / 0.02 / 0 / 4；`deepseek-v4-pro` 峰 9 / 0.3 / 0 / 27、谷 4.5 / 0.15 / 0 / 13.5）；下表为官网 USD 原价，切到 USD 或按官网原币时使用。
 
 | 模型（API 名） | 档位 | 币种 | input | cacheRead | cacheWrite | output | 备注 | 核实日期 | 来源 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `kimi-k3.1-pro-highspeed` | 常规 | CNY | 26 | 1.3 | 26 | 136 | 5min TTL 写入 ¥26.00。1h TTL ¥52.00。 | 2026-11-04 | https://platform.moonshot.cn/docs/pricing |
-| `kimi-k3.1-pro` | 常规 | CNY | 13 | 1.3 | 13 | 68 | cacheWrite 为 5min TTL 价。1h TTL 写入 ¥26.00。Batch API 为标准价 60%。 | 2026-11-04 | https://platform.moonshot.cn/docs/pricing |
-| `kimi-k3` | 常规 | CNY | 20 | 2 | 20 | 100 | 5min TTL 写入 ¥20.00。1h TTL ¥40.00。Batch 60%。 | 2026-11-04 | https://platform.moonshot.cn/docs/pricing |
+| `deepseek-flash` | 峰时 | USD | 0.3 | 0.006 | — | 1.2 | 官网只列 cache hit / cache miss / output 三项，无独立缓存写入价。错峰价为峰时价 50%。峰时为 UTC 周一至周五 01:00-04:00、06:00-10:00，中国法定节假日除外。本条同时覆盖别名 deepseek-v4.1-flash-1017、deepseek-v4.1-flash、deepseek-v41-flash。 | 2026-11-04 | https://api-docs.deepseek.com/quick_start/pricing/ |
+| `deepseek-flash` | 谷时 | USD | 0.15 | 0.003 | — | 0.6 |  | 2026-11-04 | https://api-docs.deepseek.com/quick_start/pricing/ |
+| `deepseek-v4-pro` | 峰时 | USD | 1.32 | 0.044 | — | 3.96 | 官网只列 cache hit / cache miss / output 三项，无独立缓存写入价。错峰价为峰时价 50%。峰时为 UTC 周一至周五 01:00-04:00、06:00-10:00，中国法定节假日除外。cache miss 输入价即 input。 | 2026-11-04 | https://api-docs.deepseek.com/quick_start/pricing/ |
+| `deepseek-v4-pro` | 谷时 | USD | 0.66 | 0.022 | — | 1.98 |  | 2026-11-04 | https://api-docs.deepseek.com/quick_start/pricing/ |
 
-## 6. Meta
-
-官方来源为 <https://dev.meta.ai/docs/pricing-rate-limits>。保留条目为 Muse Wonder 1.0、Muse Spark 1.3，共 2 条。Muse 是 Meta 的模型系列（Meta Model API / dev.meta.ai），不是独立厂商。Muse Image 按张 $0.01、Muse Voice Transcribe 按音频 $0.18/小时，未收录。
-
-| 模型（API 名） | 档位 | 币种 | input | cacheRead | cacheWrite | output | 备注 | 核实日期 | 来源 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `muse-wonder-1.0` | 常规 | USD | 4 | 0.2 | — | 20 | Standard 模式。Muse Wonder 无 Contributor 模式。 | 2026-11-04 | https://dev.meta.ai/docs/pricing-rate-limits |
-| `muse-spark-1.3` | 常规 | USD | 1.25 | 0.15 | — | 4.25 | Standard 模式。 | 2026-11-04 | https://dev.meta.ai/docs/pricing-rate-limits |
-
-## 7. Alibaba
+## 5. Alibaba
 
 官方来源为 <https://help.aliyun.com/zh/model-studio/model-pricing>。保留条目为 Qwen4-Max、qwen3.8-flash、qwen3.8-27b 及 13 条在售无下线公告的 Qwen 通用文本与全模态主模型，共 16 条。
 
@@ -117,7 +104,34 @@
 | `qwen3.5-omni-flash` | 常规 | CNY | 2.2 | — | — | 13.3 | 默认取文本/图片/视频输入 2.2、文本输出 13.3；音频输入 18，文本+音频输出 72；不支持缓存；上下文 256K。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-5-omni-flash |
 | `qwen3.8-omni-flash` | 常规 | CNY | 0.8 | 0.1 | — | 2.7 | 输入文本/音频/图片/视频→仅文本；仅隐式缓存，命中 0.1；不支持显式缓存。音频输入按 7 token/秒计。 | 2026-12-17 | https://platform.qianwenai.com/docs/models/qwen3-8-omni-flash |
 
-## 8. Zhipu
+## 6. MiniMax
+
+官方来源为 <https://platform.minimax.cn/docs/pricing/overview>。保留条目为 MiniMax-M4，共 1 条。
+
+| 模型（API 名） | 档位 | 币种 | input | cacheRead | cacheWrite | output | 备注 | 核实日期 | 来源 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `MiniMax-M4` | 常规 | CNY | 5 | 0.3 | — | 20 |  | 2026-12-13 | https://platform.minimax.cn/docs/pricing/overview |
+
+## 7. Moonshot
+
+官方来源为 <https://platform.moonshot.cn/docs/pricing>。保留条目为 K3.1 Pro（含 highspeed）、K3，共 3 条。
+
+| 模型（API 名） | 档位 | 币种 | input | cacheRead | cacheWrite | output | 备注 | 核实日期 | 来源 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `kimi-k3.1-pro-highspeed` | 常规 | CNY | 26 | 1.3 | 26 | 136 | 5min TTL 写入 ¥26.00。1h TTL ¥52.00。 | 2026-11-04 | https://platform.moonshot.cn/docs/pricing |
+| `kimi-k3.1-pro` | 常规 | CNY | 13 | 1.3 | 13 | 68 | cacheWrite 为 5min TTL 价。1h TTL 写入 ¥26.00。Batch API 为标准价 60%。 | 2026-11-04 | https://platform.moonshot.cn/docs/pricing |
+| `kimi-k3` | 常规 | CNY | 20 | 2 | 20 | 100 | 5min TTL 写入 ¥20.00。1h TTL ¥40.00。Batch 60%。 | 2026-11-04 | https://platform.moonshot.cn/docs/pricing |
+
+## 8. Meta
+
+官方来源为 <https://dev.meta.ai/docs/pricing-rate-limits>。保留条目为 Muse Wonder 1.0、Muse Spark 1.3，共 2 条。Muse 是 Meta 的模型系列（Meta Model API / dev.meta.ai），不是独立厂商。Muse Image 按张 $0.01、Muse Voice Transcribe 按音频 $0.18/小时，未收录。
+
+| 模型（API 名） | 档位 | 币种 | input | cacheRead | cacheWrite | output | 备注 | 核实日期 | 来源 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `muse-wonder-1.0` | 常规 | USD | 4 | 0.2 | — | 20 | Standard 模式。Muse Wonder 无 Contributor 模式。 | 2026-11-04 | https://dev.meta.ai/docs/pricing-rate-limits |
+| `muse-spark-1.3` | 常规 | USD | 1.25 | 0.15 | — | 4.25 | Standard 模式。 | 2026-11-04 | https://dev.meta.ai/docs/pricing-rate-limits |
+
+## 9. Zhipu
 
 官方来源为 <https://docs.bigmodel.cn/cn/guide/start/pricing>。保留条目为 GLM-5.4、GLM-5.3、GLM-5.3-FlashX、GLM-5.3-Flash，共 4 条。价格为官网“元/百万 Tokens”。图片/视频/语音/向量模型按次或按字符计价，未收录。
 
@@ -127,17 +141,6 @@
 | `GLM-5.3` | 常规 | CNY | 8 | 2 | 0 | 28 | 缓存存储限时免费。上下文 1M。 | 2026-11-04 | https://docs.bigmodel.cn/cn/guide/start/pricing |
 | `GLM-5.3-FlashX` | 常规 | CNY | 2 | 0.57 | 0 | 7 | 缓存存储限时免费。支持图片/视频/文件/文本输入。 | 2026-11-04 | https://docs.bigmodel.cn/cn/guide/start/pricing |
 | `GLM-5.3-Flash` | 常规 | CNY | 0.8 | 0.23 | 0 | 2.8 | 缓存存储限时免费。支持图片/视频/文件/文本输入。 | 2026-11-04 | https://docs.bigmodel.cn/cn/guide/start/pricing |
-
-## 9. DeepSeek
-
-官方来源为 <https://api-docs.deepseek.com/quick_start/pricing/>。保留条目为 deepseek-flash、deepseek-v4-pro，共 2 条。
-
-| 模型（API 名） | 档位 | 币种 | input | cacheRead | cacheWrite | output | 备注 | 核实日期 | 来源 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `deepseek-flash` | 峰时 | USD | 0.3 | 0.006 | — | 1.2 | 官网只列 cache hit / cache miss / output 三项，无独立缓存写入价。错峰价为峰时价 50%。峰时为 UTC 周一至周五 01:00-04:00、06:00-10:00，中国法定节假日除外。本条同时覆盖别名 deepseek-v4.1-flash-1017、deepseek-v4.1-flash、deepseek-v41-flash。 | 2026-11-04 | https://api-docs.deepseek.com/quick_start/pricing/ |
-| `deepseek-flash` | 谷时 | USD | 0.15 | 0.003 | — | 0.6 |  | 2026-11-04 | https://api-docs.deepseek.com/quick_start/pricing/ |
-| `deepseek-v4-pro` | 峰时 | USD | 1.32 | 0.044 | — | 3.96 | 官网只列 cache hit / cache miss / output 三项，无独立缓存写入价。错峰价为峰时价 50%。峰时为 UTC 周一至周五 01:00-04:00、06:00-10:00，中国法定节假日除外。cache miss 输入价即 input。 | 2026-11-04 | https://api-docs.deepseek.com/quick_start/pricing/ |
-| `deepseek-v4-pro` | 谷时 | USD | 0.66 | 0.022 | — | 1.98 |  | 2026-11-04 | https://api-docs.deepseek.com/quick_start/pricing/ |
 
 ## 10. xAI
 

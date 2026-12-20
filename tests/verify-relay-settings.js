@@ -35,12 +35,12 @@ const CATALOG = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'o
 const CATALOG_VENDORS = CATALOG.vendors;
 const CATALOG_NAMES = [];
 CATALOG_VENDORS.forEach((vendor) => { vendor.models.forEach((model) => { CATALOG_NAMES.push(model.name); }); });
-/* 厂商默认顺序 = AA 智力指数（docs/vendor-intelligence-order.json） */
-const AA_VENDOR_ORDER = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'vendor-intelligence-order.json'), 'utf8'))
+/* 厂商默认顺序 = 3.1.3 常用排序（docs/vendor-intelligence-order.json） */
+const VENDOR_ORDER = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'vendor-intelligence-order.json'), 'utf8'))
 	.map((one) => one.vendorId);
-assert.deepStrictEqual(AA_VENDOR_ORDER, [
-	'anthropic', 'openai', 'google', 'minimax', 'moonshot', 'muse', 'alibaba', 'zhipu', 'deepseek', 'xai', 'xiaomi'
-], 'AA 厂商顺序 2026-12-17 重排：DeepSeek 第 9，xAI 第 10');
+assert.deepStrictEqual(VENDOR_ORDER, [
+	'anthropic', 'openai', 'google', 'deepseek', 'alibaba', 'minimax', 'moonshot', 'muse', 'zhipu', 'xai', 'xiaomi'
+], '3.1.3 厂商常用排序：前五 anthropic, openai, google, deepseek, alibaba 固定');
 
 const marker = '\t\texports.apply = apply;';
 assert.ok(code.includes(marker), 'exports.apply marker not found');
@@ -477,14 +477,14 @@ console.log('\n===== ② 官方目录：默认全部已加入（价格卡），�
 	const render = () => withHooks(bucket, () => api.SettingsSection(props));
 	let tree = render();
 	const vendors = findAll(tree, (node) => hasClass(node, 'dsb-catalog-vendor'));
-	assert.deepStrictEqual(vendors.map((one) => one.props.key), AA_VENDOR_ORDER.concat(['__custom']),
-		'目录按 AA 智力指数顺序分组（自定义组在最后）');
+	assert.deepStrictEqual(vendors.map((one) => one.props.key), VENDOR_ORDER.concat(['__custom']),
+		'目录按常用排序分组（自定义组在最后）');
 	assert.strictEqual(findAll(tree, (one) => hasClass(one, 'dsb-catalog-title')).length, 0, '「官方模型目录」标题已删除');
 	assert.strictEqual(findAll(tree, (one) => hasClass(one, 'dsb-catalog-count')).length, 0, '「N 个模型」计数已删除');
 	assert.strictEqual(textOf(tree).indexOf('个模型'), -1, '界面上不再出现「个模型」字样');
 	assert.strictEqual(textOf(tree).indexOf('官方模型目录'), -1, '界面上不再出现「官方模型目录」标题');
-	assert.deepStrictEqual(AA_VENDOR_ORDER.slice().sort(), CATALOG_VENDORS.map((one) => one.id).sort(),
-		'AA 顺序里的厂商集合必须与官方目录数据一致（不许漏也不许多）');
+	assert.deepStrictEqual(VENDOR_ORDER.slice().sort(), CATALOG_VENDORS.map((one) => one.id).sort(),
+		'常用排序里的厂商集合必须与官方目录数据一致（不许漏也不许多）');
 	assert.strictEqual(findAll(tree, (node) => hasClass(node, 'dsb-catalog-pick')).length, 0,
 		'目录里不再有可点模型名（官方模型默认已加入）');
 	const vendorByKey = (key) => findAll(tree, (node) => hasClass(node, 'dsb-catalog-vendor') && node.props.key === key)[0];

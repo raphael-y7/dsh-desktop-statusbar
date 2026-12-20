@@ -55,6 +55,16 @@ const EXPECT = {
 	const multiline = '一、元旦：1月1日（周四）至3日（周六）放假调休，共3天\n1月4日（周日）上班\n';
 	assert.deepStrictEqual(mod.parseHolidayNotice(multiline, 2026), ['2026-01-01', '2026-01-02'],
 		'换行分段：放假段仍解析、上班段不算假期（不能一起被忽略）');
+	/* 回归（3.1.1 host S1）：<br> / HTML 源码折行落在日期区间中间时，不能当句界把区间截断。 */
+	const brInRange = '<p>一、元旦：1月1日（周四）至<br>3日（周六）放假调休，共3天。</p>';
+	assert.deepStrictEqual(mod.parseHolidayNotice(brInRange, 2026), ['2026-01-01', '2026-01-02'],
+		'<br> 折行在日期区间中间：仍解析完整假期');
+	const brBeforeHoliday = '<p>一、元旦：1月1日（周四）至3日（周六）<br>放假调休，共3天。</p><p>1月4日（周日）上班。</p>';
+	assert.deepStrictEqual(mod.parseHolidayNotice(brBeforeHoliday, 2026), ['2026-01-01', '2026-01-02'],
+		'<br> 折行在"放假"前：仍解析完整假期且不把上班段算进来');
+	const foldedRange = '一、元旦：1月1日（周四）至\n3日（周六）放假调休，共3天。\n1月4日（周日）上班。';
+	assert.deepStrictEqual(mod.parseHolidayNotice(foldedRange, 2026), ['2026-01-01', '2026-01-02'],
+		'源码折行在日期区间中间：仍解析完整假期');
 	console.log('= HTML 正文、调休上班句、空文本都处理正确');
 
 	/* ---------------------------------------------- 畸形 HTML 不能拖死主线程

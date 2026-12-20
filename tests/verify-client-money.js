@@ -222,6 +222,25 @@ const FEE_EMPTY = JSON.stringify([[], []]);
 	assert.strictEqual(api.platformOfBook(book, platforms, 'unique-model', 'beta-gateway'), 'beta', 'E4 provider 唯一子串命中');
 	assert.strictEqual(api.platformOfBook(book, platforms, 'unique-model', ''), 'beta', 'E5 仅模型归属唯一时才推断');
 	assert.strictEqual(api.platformOfBook(book, platforms, 'missing-model', ''), null, 'E6 不认识的模型不猜平台');
+	/* 3.1.1 client S3：保留路由（workbuddy/codebuddy/qoder/magpie）与短平台名不得靠 provider 子串误配 */
+	const reservedPlatforms = {
+		buddy: platform({ 'other-model': 1 }),
+		ai: platform({ 'other-model': 1 })
+	};
+	assert.strictEqual(api.platformOfBook(book, reservedPlatforms, 'missing-model', 'workbuddy'), null,
+		'E7 workbuddy 保留路由不匹配平台 buddy');
+	assert.strictEqual(api.platformOfBook(book, reservedPlatforms, 'missing-model', 'codebuddy'), null,
+		'E8 codebuddy 保留路由不匹配平台 buddy');
+	assert.strictEqual(api.platformOfBook(book, reservedPlatforms, 'missing-model', 'qoder'), null,
+		'E9 qoder 保留路由不匹配平台');
+	assert.strictEqual(api.platformOfBook(book, reservedPlatforms, 'missing-model', 'magpie'), null,
+		'E10 magpie 保留路由不匹配平台');
+	assert.strictEqual(api.platformOfBook(book, reservedPlatforms, 'missing-model', 'openai'), null,
+		'E11 短平台名 ai 不靠子串误配 openai');
+	assert.strictEqual(api.platformOfBook(book, reservedPlatforms, 'missing-model', 'ai'), 'ai',
+		'E12 平台名与 provider 精确相同仍可命中');
+	assert.strictEqual(api.platformOfBook(book, { buddy: platform({ 'unique-model': 1 }) }, 'unique-model', 'workbuddy'), null,
+		'E13 workbuddy 保留路由即使模型绑定平台也不带 relay');
 }
 
 /* ================================================================ F 无用 scan* */

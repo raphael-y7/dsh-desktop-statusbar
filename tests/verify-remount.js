@@ -345,7 +345,41 @@ const projA = {
 	eq(ringPercent(coldHeld.render()), '62', 'C7 held 优先：有同会话 held 62% 不被 breakdown 35% 抢');
 	makeBar(api, projA, 'cold-rem').render();
 	eq(ringPercent(makeBar(api, coldProj, 'cold-rem').remount()), '62', 'C8 remount 优先：缓存 62% 不被 breakdown 35% 抢');
+	/* 3.1.3 S2：pressure.contextWindow 无效（0/负/NaN/Infinity）时不能遮蔽有效的 capacity.contextWindow */
+	[0, -1, NaN, Infinity].forEach((badWindow, index) => {
+		const projBadWindow = Object.assign({}, coldProj, {
+			contextPressure: { projectedTokens: 20, contextWindow: badWindow }
+		});
+		eq(ringPercent(makeBar(api, projBadWindow, 'cold-bad-window-' + index).render()), '35',
+			'C9 pressure.contextWindow=' + String(badWindow) + ' 无效 → 回退 capacity.contextWindow 得 35%');
+	});
 	console.log('三c 冷启动上下文圆环恢复：breakdown 三项和 94,039 → 35% · usageSnapshotHasReal 门 · held/remount 优先 · 无 breakdown 不兜底');
+}
+
+/* ================================================================ 三e、3.1.3 M1：fallback usage 门用已解析 sessionUsage（切会话 stale 投影） */
+{
+	const bucket = makeHooks();
+	let activeSid = 'm1-s1';
+	let activeProj = projA;
+	const props = () => ({
+		t: t, useProjection: (name) => activeProj[name], useSession: sessionHook,
+		useSessions: () => undefined, useChat: chatHook, sessionId: activeSid
+	});
+	const render = () => withHooks(bucket, () => api.StatusBar(props()));
+	eq(ringPercent(render()), '62', 'M1-1 初始 s1 有真实用量 → 62%');
+	activeSid = 'm1-s2';
+	activeProj = {
+		desktopStatusbarUsage: usageA, /* 投影晚一拍：还是 s1 的同一份真实 usage 对象 */
+		desktopStatusbarModel: { provider: 'official', model: 'cny-model' },
+		contextPressure: { projectedTokens: 20, contextWindow: 272000 },
+		contextBreakdown: { systemTokens: 1900, toolsTokens: 7300, messageTokens: 84839 }
+	};
+	eq(ringPercent(render()), null, 'M1-2 切 s2 但 usage 投影仍沿用 s1 旧对象 → fallback 门用解析后的 sessionUsage(null) → 空环（不是 35%）');
+	activeProj = Object.assign({}, activeProj, { desktopStatusbarUsage: usageOf([], [], null, 2) });
+	eq(ringPercent(render()), null, 'M1-3 下一拍 s2 usage 为空 → 仍空环（不因 recovered 写入 hold 而持续 35%）');
+	activeProj = Object.assign({}, activeProj, { desktopStatusbarUsage: usageOf([callA], [callA], null, 1) });
+	eq(ringPercent(render()), '35', 'M1-4 s2 带来自己的真实 usage → breakdown 兜底恢复 35%');
+	console.log('三e 3.1.3 M1：fallback 的 usage 门用解析后的 sessionUsage；切会话 stale 投影不绕过、不持续 35%');
 }
 
 /* ================================================================ 三d、remount capacity 新字段（3.1.3） */

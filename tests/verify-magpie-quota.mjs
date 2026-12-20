@@ -322,7 +322,7 @@ check('模型 work/codex/gpt-6-luna → quotas provider work/codex（通用最�
   assert.equal(magpieModelQuotaProvider(quotas, 'work/codex/gpt-6-luna/extra'), 'work/codex')
 })
 
-check('magpieRecentProvider：最新在前取第一条 req 匹配的成功行（忽略大小写、失败行跳过、缺 status 可接受）', () => {
+check('magpieRecentProvider：最新在前取第一条 req 匹配的成功行（忽略大小写、失败行/缺 status 跳过）', () => {
   const data = { rows: [
     { req: 'group/deepseek-flash', provider: 'stale-fail', status: 500 },
     { req: 'GROUP/DeepSeek-Flash', provider: 'workbuddy', status: 200, providerAccount: 'B1' },
@@ -330,7 +330,9 @@ check('magpieRecentProvider：最新在前取第一条 req 匹配的成功行（
   ] }
   assert.equal(magpieRecentProvider(data, 'group/deepseek-flash'), 'workbuddy')
   assert.equal(magpieRecentProvider([{ req: 'group/deepseek-flash', provider: 'newest', status: 201 }], 'group/deepseek-flash'), 'newest', '数组形也接受')
-  assert.equal(magpieRecentProvider({ rows: [{ req: 'x', provider: 'nostatus' }] }, 'x'), 'nostatus', '缺 status 视为可接受')
+  assert.equal(magpieRecentProvider({ rows: [{ req: 'x', provider: 'nostatus' }] }, 'x'), null, '缺 status 不能当成功')
+  assert.equal(magpieRecentProvider({ rows: [{ req: 'x', provider: 'nostatus' }, { req: 'x', provider: 'ok', status: 200 }] }, 'x'), 'ok',
+    '缺 status 行跳过后继续找下一条成功行')
 })
 
 check('magpieRecentProvider：无匹配 / 空值 / 坏形状 → null', () => {
@@ -1236,6 +1238,44 @@ const recentGhostValue = await recentCall({ rows: [{ req: 'group/deepseek-flash'
 check('queryMagpieBalance recent provider 不在 quotas → 不覆盖 owned_by', () => {
   assert.equal(recentGhostValue.ok, true)
   assert.equal(recentGhostValue.upstream, 'workbuddy-ai')
+})
+
+/* j2. recent provider 的条目全是停用账号 → 回退原 provider（owned_by），不能变成 no-active-accounts */
+const RECENT_OFF_QUOTAS = { data: [
+  { provider: 'workbuddy-ai', name: 'WorkBuddy AI', kind: 'subscription', user: 'AI-2',
+    windows: [{ name: 'Total credits', used: 30, remaining: 70, amount: 30, limit: 100, unit: 'credits' }] },
+  { provider: 'workbuddy', name: 'WorkBuddy', kind: 'subscription', user: 'B-off',
+    windows: [{ name: 'Total credits', used: 90, remaining: 10, amount: 90, limit: 100, unit: 'credits' }] },
+] }
+const RECENT_OFF_ACCOUNTS = { data: [
+  { on: true, provider: 'workbuddy-ai', label: 'AI-2' },
+  { on: false, provider: 'workbuddy', label: 'B-off' },
+] }
+const recentAllOffCall = (usage) => callBalance('group/deepseek-flash', async (url) => {
+  const text = String(url)
+  if (text.indexOf('/v1/magpie/quotas') >= 0) return reply(RECENT_OFF_QUOTAS)
+  if (text.indexOf('/v1/magpie/accounts') >= 0) return reply(RECENT_OFF_ACCOUNTS)
+  if (text.indexOf('/v1/magpie/route') >= 0) return reply({ route: null })
+  if (text.indexOf('/v1/models') >= 0) return reply({ data: [{ id: 'group/deepseek-flash', owned_by: 'workbuddy-ai' }] })
+  if (text.indexOf('/v1/magpie/usage/requests') >= 0) return reply(usage)
+  throw new Error('unexpected url ' + text)
+})
+const recentAllOff = await recentAllOffCall({ rows: [
+  { req: 'group/deepseek-flash', provider: 'workbuddy', status: 200 },
+  { req: 'group/deepseek-flash', provider: 'workbuddy-ai', status: 200 },
+] })
+check('queryMagpieBalance recent provider 经停用账号过滤后 0 条 → 回退原 provider，不变失败', () => {
+  assert.equal(recentAllOff.ok, true, '不应变成 magpie-no-active-accounts')
+  assert.equal(recentAllOff.upstream, 'workbuddy-ai', '保留原 owned_by 推导')
+  assert.equal(recentAllOff.total, '70', '用启用账号的 workbuddy-ai 余额')
+})
+const recentMissingStatus = await recentAllOffCall({ rows: [
+  { req: 'group/deepseek-flash', provider: 'workbuddy' },
+  { req: 'group/deepseek-flash', provider: 'workbuddy-ai', status: 200 },
+] })
+check('queryMagpieBalance recent 行缺 status → 继续找下一条成功行（不把缺 status 当成功）', () => {
+  assert.equal(recentMissingStatus.ok, true)
+  assert.equal(recentMissingStatus.upstream, 'workbuddy-ai')
 })
 
 const RECENT_ACCOUNT_QUOTAS = { data: [

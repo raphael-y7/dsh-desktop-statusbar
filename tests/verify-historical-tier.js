@@ -79,7 +79,7 @@ function bookFingerprint(book) {
 		const tier = (t) => [t.input, t.cacheRead, t.cacheWrite, t.output]
 		rows.push([name, tier(one.peak), tier(one.offPeak), one.tiered === false ? 0 : 1, one.currency === 'USD' ? 'USD' : 'CNY', null, 0])
 	}
-	return 'fp4:' + JSON.stringify(rows)
+	return 'fp5:' + JSON.stringify(rows)
 }
 function dayBucket(overrides) {
 	return Object.assign({
@@ -162,6 +162,10 @@ async function loadHost(home, tag) {
 	}
 }
 const daily = (handler) => hit(handler, API + '/daily-usage?force=1')
+const postPrices = (handler, body) => hit(handler, API + '/prices', {
+	method: 'POST',
+	body: JSON.stringify(body),
+})
 const rebuild = (handler, from, to, extra) => hit(handler, API + '/recompute-history', {
 	method: 'POST',
 	body: JSON.stringify(Object.assign({ mode: 'rebuild-from-logs', from, to }, extra)),
@@ -434,6 +438,60 @@ async function run() {
 		const after = readLedger(home)
 		assert.equal(after.days[DAY].cost, 2, 'J) tier 为空串时应继续读 serviceTier=priority，按 2× = ¥2，实际 ' + after.days[DAY].cost)
 		console.log('J 空串 tier 后继续读 serviceTier=priority → ¥2')
+	}
+
+	/* ================================================================
+	 * K. 3.1.1 host S2：事件自带档位接入日常采集与欠账结算
+	 *    （不调用 /api/magpie-tier；重启/新进程会话缓存为空）
+	 * ================================================================ */
+	{
+		const book = { 'work/codex/gpt-6.2-sol': tierPrice(1) }
+		/* K1：价目已上报 → daily 直接按事件 priority 2× 计价 */
+		const home = tempHome('daily-event-tier')
+		writeSession(home, 'magpie-k1', [assistantMessage(1, AT, 'magpie', 'work/codex/gpt-6.2-sol', M, { serviceTier: 'priority' })])
+		writeLedger(home, ledgerOf({ priceFingerprint: '', entries: [], priceSnapshots: {}, days: {}, seen: {}, sessions: {}, files: {} }))
+		const host = await loadHost(home, 'K1')
+		const priced = await postPrices(host.handler, { models: book, platformFees: {} })
+		assert.equal(priced.status, 200, 'K1) 上报价目 200')
+		const dailyResult = await daily(host.handler)
+		assert.equal(dailyResult.status, 200, 'K1) daily 200')
+		const afterDaily = readLedger(home)
+		assert.equal(afterDaily.days[DAY].cost, 2, 'K1) daily 采集按事件 serviceTier=priority 记 2× = ¥2，实际 ' + afterDaily.days[DAY].cost)
+		const dailyEntry = afterDaily.entries.find((one) => one.m === 'work/codex/gpt-6.2-sol')
+		assert.ok(dailyEntry !== undefined && dailyEntry.st === 'ok', 'K1) daily 分录已定价')
+		assert.equal(dailyEntry.cost, 2, 'K1) daily 分录金额 ¥2')
+
+		/* K2：先 daily（无价）记欠账并存下档位证据 → 上报价目后结算仍按 2× */
+		const home2 = tempHome('settle-event-tier')
+		writeSession(home2, 'magpie-k2', [assistantMessage(1, AT, 'magpie', 'work/codex/gpt-6.2-sol', M, { serviceTier: 'priority' })])
+		writeLedger(home2, ledgerOf({ priceFingerprint: '', entries: [], priceSnapshots: {}, days: {}, seen: {}, sessions: {}, files: {} }))
+		const host2 = await loadHost(home2, 'K2')
+		const before = await daily(host2.handler)
+		assert.equal(before.status, 200, 'K2) daily 200')
+		const unpaid = readLedger(home2).entries.find((one) => one.m === 'work/codex/gpt-6.2-sol')
+		assert.ok(unpaid !== undefined && unpaid.st === 'unpriced', 'K2) 无价时记欠账')
+		assert.ok(unpaid.ti !== undefined && unpaid.ti.tier === 'priority', 'K2) 欠账分录保存事件档位证据 ti.tier=priority')
+		const settled = await postPrices(host2.handler, { models: book, platformFees: {} })
+		assert.equal(settled.status, 200, 'K2) 上报价目 200')
+		assert.equal(settled.body.settled.entries, 1, 'K2) 结算 1 条欠账')
+		const afterSettle = readLedger(home2)
+		assert.equal(afterSettle.days[DAY].cost, 2, 'K2) 欠账按事件 priority 2× 结算 = ¥2，实际 ' + afterSettle.days[DAY].cost)
+		assert.equal(afterSettle.entries.find((one) => one.m === 'work/codex/gpt-6.2-sol').cost, 2, 'K2) 分录金额 ¥2')
+
+		/* L：档位字段收敛（3.1.1 host C1）：不再从 data.meta / data.request 等无依据位置猜 tier */
+		const home3 = tempHome('tier-field-converge')
+		writeSession(home3, 'magpie-l', [assistantMessage(1, AT, 'magpie', 'work/codex/gpt-6.2-sol', M, {
+			meta: { tier: 'priority' },
+			request: { tier: 'priority' },
+		})])
+		writeLedger(home3, ledgerOf({ priceFingerprint: '', entries: [], priceSnapshots: {}, days: {}, seen: {}, sessions: {}, files: {} }))
+		const host3 = await loadHost(home3, 'L')
+		await postPrices(host3.handler, { models: book, platformFees: {} })
+		await daily(host3.handler)
+		const afterL = readLedger(home3)
+		assert.equal(afterL.days[DAY].cost, 1, 'L) meta/request 的 tier 猜测已去掉：无 serviceTier/tier 时按 1× = ¥1，实际 ' + afterL.days[DAY].cost)
+		console.log('K 事件自带 priority 档位：daily 采集与欠账结算都按 2×（无需 /api/magpie-tier）')
+		console.log('L 档位字段收敛：只认 serviceTier/tier 等有证据字段，meta/request 的 tier 不再误判')
 	}
 
 	console.log('\nHISTORICAL TIER CHECKS PASSED')

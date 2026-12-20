@@ -455,7 +455,7 @@ globalThis.setInterval = () => 0;
 		'后续 header 缺 maxTokens → maxOutputTokens 置 null（不保留旧值 384000）');
 	/* 3.1.3 动态压缩阈值投影：thresholdRatio / headroomTokens 从当前 session 的 compaction
 	   服务 ResolvedConfig 取；modelPolicies 按当前 request 的 provider/model 精确覆盖。 */
-	assert.strictEqual(capacityProj.stateVersion, 3, 'sessionCapacity stateVersion 升到 3');
+	assert.strictEqual(capacityProj.stateVersion, 4, 'sessionCapacity stateVersion 升到 4（3.1.3 H1 的 preset-id fold 语义变更）');
 	const capAgent = { ctx: {} };
 	let capConfig = { thresholdRatio: 0.5, headroomTokens: 65536, modelPolicies: [] };
 	fakeServices.agents = { get: (id) => (id === 's1' ? capAgent : undefined) };
@@ -499,9 +499,51 @@ globalThis.setInterval = () => 0;
 	const capNoAgentWire = capacityProj.wire.view(capNoAgent);
 	assert.strictEqual(capNoAgentWire.thresholdRatio, null, '无 live agent → thresholdRatio null（客户端回退默认）');
 	assert.strictEqual(capNoAgentWire.headroomTokens, null, '无 live agent → headroomTokens null（客户端回退默认）');
+
+	/* 3.1.3 H1：历史/重开会话没有 live agent，凭 header.agentPreset 纯按 preset id 解析阈值。
+	   真实时序：session/created 的首次全量折叠早于 agents.enter，旧实现只能拿到 null。 */
+	const presetDefs = new Map([
+		['standard', { config: { plugins: [
+			{ id: 'compaction', group: true, config: [
+				{ id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic' },
+			] },
+		] } }],
+		['standard-50', { config: { plugins: [
+			{ id: 'compaction', group: true, config: [
+				{ id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic', config: { thresholdRatio: 0.5, headroomTokens: 65536, modelPolicies: [{ provider: 'p', model: 'm', thresholdRatio: 0.62 }] } },
+			] },
+		] } }],
+	]);
+	fakeServices.agents = { get: () => undefined };
+	fakeServices.agentPresets = { definitions: presetDefs };
+	let capHist = capacityProj.init({ id: 'hist-1', agentPreset: 'standard-50' });
+	capacityProj.stateSchema.parse(capHist);
+	assert.strictEqual(capHist.agentPreset, 'standard-50', 'H1 state 记下 header.agentPreset');
+	assert.strictEqual(capacityProj.wire.view(capHist).thresholdRatio, 0.5, 'H1 无 live agent：header.agentPreset=standard-50 → thresholdRatio 0.5（不是 null）');
+	assert.strictEqual(capacityProj.wire.view(capHist).headroomTokens, 65536, 'H1 无 live agent：headroomTokens 65536');
+	const capHistAgain = capacityProj.init({ id: 'hist-1', agentPreset: 'standard-50' });
+	assert.strictEqual(capacityProj.wire.view(capHistAgain).thresholdRatio, 0.5, 'H1 重开同一历史会话仍 0.5（不会把 0.5 缓存覆盖成 null）');
+	capHist = capacityProj.apply(capHist, { type: 'request/header', time: Date.now(), data: { header: { config: { provider: 'p', model: 'm' } } } });
+	assert.strictEqual(capacityProj.wire.view(capHist).thresholdRatio, 0.62, 'H1 preset 的 modelPolicies 也生效（provider/model 来自 request/header）');
+	capHist = capacityProj.apply(capHist, { type: 'request/header', time: Date.now(), data: { header: { config: { provider: 'other', model: 'm' } } } });
+	assert.strictEqual(capacityProj.wire.view(capHist).thresholdRatio, 0.5, 'H1 modelPolicies 不匹配回 preset 基础值 0.5');
+	capHist = capacityProj.apply(capHist, { type: 'agent-preset/selected', time: Date.now(), data: { agentPreset: 'standard' } });
+	assert.strictEqual(capacityProj.wire.view(capHist).thresholdRatio, 0.8, 'H1 agent-preset/selected → 按新 preset id 重算（standard → 默认 0.8）');
+	assert.strictEqual(capacityProj.wire.view(capHist).headroomTokens, 65536, 'H1 无显式 config 的 standard → 默认 headroom 65536');
+	const capNoPreset = capacityProj.init({ id: 'no-preset' });
+	assert.strictEqual(capacityProj.wire.view(capNoPreset).thresholdRatio, null, 'H1 无 preset 记录旧会话回退默认（无 live agent → null）');
+	presetDefs.set('disabled-compaction', { config: { plugins: [
+		{ id: 'compaction', group: true, config: [
+			{ id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic', disabled: true, config: { thresholdRatio: 0.3 } },
+			{ id: 'lookalike', name: 'not-dsh-compaction-basic', config: { thresholdRatio: 0.4 } },
+		] },
+	] } });
+	const capDisabled = capacityProj.init({ id: 'disabled-compaction', agentPreset: 'disabled-compaction' });
+	assert.strictEqual(capacityProj.wire.view(capDisabled).thresholdRatio, null,
+		'H1 禁用/仅同名的 compaction 行不被当作当前阈值来源');
 	fakeServices.agents = undefined;
 	fakeServices.agentPresets = undefined;
-	console.log('3.1.3 动态压缩阈值投影：thresholdRatio 0.5 → 50% · modelPolicies 精确覆盖 · preset 切换 · maxTokens 缺失置 null · stateVersion 3');
+	console.log('3.1.3 动态压缩阈值投影：thresholdRatio 0.5 → 50% · modelPolicies 精确覆盖 · preset 切换 · maxTokens 缺失置 null · H1 preset-id 冷折叠 · stateVersion 4');
 	const progressWire = progressProj.wire.view(progress);
 	progressProj.wire.viewSchema.parse(progressWire);
 	assert.strictEqual(progressWire.compactTurn, undefined, 'progress wire 视图不带 compactTurn');

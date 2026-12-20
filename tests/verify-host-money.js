@@ -91,7 +91,7 @@ function fpOf(book) {
 		return [name, t(one.peak), t(one.offPeak), one.tiered === false ? 0 : 1,
 			one.currency === 'USD' ? 'USD' : 'CNY', null, one.feeConfigured === true ? 1 : 0];
 	});
-	return 'fp4:' + JSON.stringify(rows);
+	return 'fp5:' + JSON.stringify(rows);
 }
 const billingFpOf = (book) => fpOf(book) + '|relay:[]|pf:legacy';
 
@@ -338,9 +338,10 @@ async function main() {
 	assert.equal(host.fingerprintOf(host.parseFingerprint(host.fingerprintOf(blankBook))), host.fingerprintOf(blankBook), 'F) 空价指纹可往返');
 	const legacyFp = 'fp4:[["x",[0,0,0,0],[0,0,0,0],1,"CNY",null,0]]';
 	assert.ok(host.parseFingerprint(legacyFp) !== null, 'F) 旧 fp4 指纹仍能解析');
-	assert.equal(host.fingerprintOf(host.parseFingerprint(legacyFp)), legacyFp, 'F) 旧 fp4 解析后指纹保持不变');
+	assert.ok(host.fingerprintOf(blankBook).startsWith('fp5:'), 'F) 新指纹带 fp5 版本标记');
+	assert.equal(host.fingerprintOf(host.parseFingerprint(legacyFp)), 'fp5:' + legacyFp.slice(4), 'F) 旧 fp4 解析后按 fp5 重算');
 	hostLib.cleanup(TMP);
-	console.log('F 指纹：null 与 0 不同；空价可往返；旧 fp4 兼容');
+	console.log('F 指纹：null 与 0 不同；空价可往返；新指纹 fp5、旧 fp4 只读兼容');
 
 	/* ================================================================
 	 * G. 写盘失败回滚：同一份新价目重报仍可落盘
@@ -394,6 +395,64 @@ async function main() {
 	assert.equal(readLedgerFile(homeG).billingFingerprint, billingFpOf(changedG), 'G) 重试落盘的是新价目指纹');
 	hostLib.cleanup(TMP + '-fail');
 	console.log('G 写盘失败：返回 500、版本不动；恢复后同价重试 changed=true 且只涨一次');
+
+	/* ================================================================
+	 * H. 3.1.0 旧 fp4 指纹（null 被写成 0）：判不确定，不按 0 元结算、不假涨版本
+	 * ================================================================ */
+	const legacyHome = freshHome('legacy-fp4');
+	writeSessionLog(legacyHome, 'legacy-fp4-session', [usageEvent(1, 'alpha-model', 'plain-provider', M, 0)]);
+	const legacyFp4 = 'fp4:[["alpha-model",[0,0,0,0],[0,0,0,0],1,"CNY",null,0]]';
+	writeLedgerFile(legacyHome, ledgerOf({
+		priceFingerprint: legacyFp4,
+		billingFingerprint: legacyFp4 + '|relay:[]|pf:legacy',
+		priceBookVersion: 3,
+	}));
+	const legacyHandler = await loadHost(legacyHome, 'legacy-fp4');
+	await daily(legacyHandler);
+	const legacyLedger = readLedgerFile(legacyHome);
+	const legacyEntry = legacyLedger.entries.find((one) => one.m === 'alpha-model');
+	assert.ok(legacyEntry !== undefined, 'H) 旧 fp4 场景有 alpha-model 分录');
+	assert.equal(legacyEntry.st, 'unpriced', 'H) 旧 fp4 全 0 条目不得按 0 元结算：保持 unpriced');
+	assert.equal(legacyLedger.days[DAY].cost, 0, 'H) 旧 fp4：日成本仍 0（没有 0 元 ok 结算）');
+	assert.equal(legacyLedger.priceBookVersion, 3, 'H) 旧 fp4 不假涨 priceBookVersion');
+	const nullBookH = {
+		'alpha-model': {
+			tiered: false, currency: 'CNY',
+			peak: { input: null, cacheRead: null, cacheWrite: null, output: null },
+			offPeak: { input: null, cacheRead: null, cacheWrite: null, output: null },
+		},
+	};
+	const legacyPosted = await postPrices(legacyHandler, { models: nullBookH });
+	assert.equal(legacyPosted.status, 200, 'H) 客户端 null 价目上报 200');
+	assert.equal(legacyPosted.body.changed, false, 'H) 旧 fp4 之后客户端同价重报 changed=false（不是 0 价变更加 1）');
+	assert.equal(readLedgerFile(legacyHome).priceBookVersion, 3, 'H) 同价重报 priceBookVersion 仍为 3（不假涨）');
+	assert.ok(readLedgerFile(legacyHome).billingFingerprint.startsWith('fp5:'), 'H) 上报后 billingFingerprint 更新为 fp5');
+	console.log('H 旧 fp4 样本：判不确定等客户端上报，不按 0 元结算，priceBookVersion 不假涨');
+
+	/* ================================================================
+	 * I. 缺 platform-fees.json 快照：pf 段对不上 → unknown，不按 1× 永久结算
+	 * ================================================================ */
+	const pfHome = freshHome('pf-missing');
+	const sharedBook = bookOf({ shared: { input: 1, output: 0 } });
+	writeSessionLog(pfHome, 'pf-missing-session', [usageEvent(1, 'shared', 'alpha', M, 0)]);
+	writeLedgerFile(pfHome, ledgerOf({
+		priceFingerprint: fpOf(sharedBook),
+		billingFingerprint: fpOf(sharedBook) + '|relay:[]|pf:' + JSON.stringify([['alpha', [['shared', 2]]]]),
+		priceBookVersion: 5,
+	}));
+	const pfHandler = await loadHost(pfHome, 'pf-missing');
+	await daily(pfHandler);
+	const pfLedger = readLedgerFile(pfHome);
+	const pfEntry = pfLedger.entries.find((one) => one.m === 'shared');
+	assert.ok(pfEntry !== undefined, 'I) 缺 platform-fees 场景有 shared 分录');
+	assert.equal(pfEntry.st, 'unpriced', 'I) 缺 platform-fees 快照 → 先保持 unpriced，不按 1× 结算');
+	assert.equal(pfLedger.days[DAY].cost, 0, 'I) 缺 platform-fees 快照 → 日成本仍 0（没有按 1× 永久结算）');
+	const postedI = await postPrices(pfHandler, { models: sharedBook, platformFees: { alpha: { shared: 2 } } });
+	assert.equal(postedI.status, 200, 'I) 客户端补报价目 + platformFees 200');
+	assert.equal(postedI.body.settled.entries, 1, 'I) 补报后结算该欠账');
+	assert.equal(readLedgerFile(pfHome).days[DAY].cost, 2, 'I) 补报后按平台倍率 2× 结算（1× 永久结算是 bug）');
+	assert.equal(readLedgerFile(pfHome).priceBookVersion, 5, 'I) 恢复路径不涨 priceBookVersion');
+	console.log('I 缺 platform-fees 快照：判 unknown 跳过结算，客户端上报后按 2× 结算');
 
 	console.log('\nHOST MONEY CHECKS PASSED');
 }

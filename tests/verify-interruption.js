@@ -223,14 +223,22 @@ assert.strictEqual(step.usage, VALID, '同会话错误投影 → 不覆盖');
 const other = api.resolveUsageHold(step.hold, 's2', undefined);
 assert.strictEqual(other.usage, null, '换到从未成功过的新会话 → 为空，不串旧会话');
 assert.strictEqual(other.hold.sessionId, 's2', 'hold 归属切到新会话');
+/* S2 回归：s1 → s2(undefined 空拍) → s2(旧对象 VALID) 不得采纳旧 usage */
+assert.strictEqual(api.resolveUsageHold(other.hold, 's2', VALID).usage, null,
+	'换会话中间夹 undefined 空拍后，下一拍迟到的旧对象仍不得被新会话采纳');
+assert.strictEqual(api.resolveUsageHold(api.resolveUsageHold(other.hold, 's2', VALID).hold, 's2', VALID).usage, null,
+	'空拍后的旧对象连续残留 → 仍保持为空');
+const OTHER_VALID = usageOf([CALL], 2, { calls: [CALL] });
+assert.strictEqual(api.resolveUsageHold(other.hold, 's2', OTHER_VALID).usage, OTHER_VALID,
+	'空拍后新会话拿到自己的真实用量 → 用新的');
 const staleSameObject = api.resolveUsageHold(step.hold, 's2', VALID);
 assert.strictEqual(staleSameObject.usage, null, '换会话那一拍投影还是上一个会话的同一份对象 → 不拿它顶新会话');
 assert.strictEqual(api.resolveUsageHold(staleSameObject.hold, 's2', VALID).usage, null,
 	'同一份旧对象连续两拍都还在 → 仍保持为空（不会第二拍又串进来）');
 assert.strictEqual(api.resolveUsageHold(staleSameObject.hold, 's1', VALID).usage, VALID,
 	'切回原会话时，原来那份对象重新属于自己 → 允许恢复');
-const otherValid = api.resolveUsageHold(other.hold, 's2', VALID);
-assert.strictEqual(otherValid.usage, VALID, '新会话首次拿到真实用量 → 用自己的');
+const otherValid = api.resolveUsageHold(other.hold, 's2', OTHER_VALID);
+assert.strictEqual(otherValid.usage, OTHER_VALID, '新会话首次拿到真实用量 → 用自己的');
 const back = api.resolveUsageHold(otherValid.hold, 's1', undefined);
 assert.strictEqual(back.usage, null, '再切回旧会话（本次无有效投影）→ 也不从别的会话借值');
 const backValid = api.resolveUsageHold(back.hold, 's1', VALID);

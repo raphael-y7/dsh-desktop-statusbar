@@ -44,6 +44,8 @@ async function main() {
         MOONSHOT_API_KEY: 'official-moonshot-key-0001',
         MOONSHOT_RELAY_API_KEY: 'relay-moonshot-key-0002',
         DEEPSEEK_API_KEY: 'official-deepseek-key-0003',
+        X_AI_API_KEY: 'official-xai-key-0004',
+        GROK_API_KEY: 'official-grok-key-0005',
       };
       const key = String(ref).toUpperCase();
       return Object.prototype.hasOwnProperty.call(values, key)
@@ -156,6 +158,51 @@ async function main() {
     assert.strictEqual(calls.some((one) => one.headers.authorization === 'Bearer official-deepseek-key-0003'), false,
       'DEEPSEEK_API_KEY 不得外发');
     console.log('= 官方 provider + 第三方 baseURL：不借用官方 key');
+  }
+
+  /* 1d) xAI 的别名（x-ai / grok）不是 adapter.refs 的字面量，但由 adapter.keys 派生
+        为 X_AI_API_KEY / GROK_API_KEY，同样属于官方凭据：第三方 baseURL 不得借用。 */
+  for (const provider of ['x-ai', 'grok']) {
+    const app = makeApp({ [provider]: { baseURL: 'https://relay.example/v1' } });
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url: String(url), headers: (init && init.headers) || {} });
+      if (String(url).indexOf('127.0.0.1:3425') >= 0) return response(503, { error: 'magpie-down' });
+      return response(404, { error: 'not-found' });
+    };
+    const got = await app('?provider=' + encodeURIComponent(provider) + '&model=grok-4&force=1');
+    assert.strictEqual(got.body.ok, false, provider + ' 官方别名 + 第三方 baseURL 不显示余额');
+    assert.strictEqual(calls.some((one) => one.url.indexOf('relay.example') >= 0), false,
+      provider + ' 的派生官方凭据不得发到第三方 baseURL');
+    assert.strictEqual(calls.some((one) => one.headers.authorization === 'Bearer official-xai-key-0004'
+      || one.headers.authorization === 'Bearer official-grok-key-0005'), false,
+      provider + ' 的 X_AI_API_KEY / GROK_API_KEY 不得外发');
+    console.log('= xAI 别名 ' + provider + ' + 第三方 baseURL：派生官方凭据不借用');
+  }
+
+  /* 1e) 自定义 provider 名 + 官方 baseURL + 官方 apiKeyEnv：官方共享 ref 指向官方 host
+        是合法组合，不能误伤（3.1.1 host S3）。 */
+  {
+    const app = makeApp({
+      'my-llm': { baseURL: 'https://api.moonshot.cn/v1', apiKeyEnv: 'MOONSHOT_API_KEY' },
+    });
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url: String(url), headers: (init && init.headers) || {} });
+      if (String(url) === 'https://api.moonshot.cn/v1/usage') {
+        return response(200, { data: { balance: 4.56, currency: 'CNY' } });
+      }
+      return response(404, { error: 'not-found' });
+    };
+    const got = await app('?provider=' + encodeURIComponent('my-llm') + '&model=custom-model&force=1');
+    assert.strictEqual(got.body.ok, true, '自定义 provider + 官方 baseURL + 官方 apiKeyEnv 可用: ' + JSON.stringify(got.body));
+    assert.strictEqual(got.body.source, 'generic-relay', '走通用探测，但发往官方 host');
+    assert.strictEqual(got.body.total, '4.56', '解析余额');
+    assert.ok(calls.some((one) => one.url === 'https://api.moonshot.cn/v1/usage'
+      && one.headers.authorization === 'Bearer official-moonshot-key-0001'),
+      '官方 apiKeyEnv 应发往官方 baseURL');
+    assert.strictEqual(calls.some((one) => one.url.indexOf('relay.example') >= 0), false, '不得请求其它地址');
+    console.log('= 自定义 provider + 官方 baseURL + 官方 apiKeyEnv：官方共享 ref 放行到官方 host');
   }
 
   /* 2) provider 恰好叫 moonshot、但 baseURL 是第三方：没有专用 apiKeyEnv 时不能自动借用

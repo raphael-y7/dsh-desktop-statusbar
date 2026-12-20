@@ -33,7 +33,7 @@ function bookFingerprint(book) {
     return [name, tierOf(one.peak), tierOf(one.offPeak), one.tiered === false ? 0 : 1,
       one.currency === 'USD' ? 'USD' : 'CNY', null, one.feeConfigured === true ? 1 : 0]
   })
-  return 'fp4:' + JSON.stringify(rows)
+  return 'fp5:' + JSON.stringify(rows)
 }
 
 function hit(handler, pathname, options = {}) {

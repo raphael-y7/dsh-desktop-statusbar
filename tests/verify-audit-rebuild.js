@@ -100,7 +100,7 @@ function tierPrice(input, output = 0, fee) {
   return entry
 }
 
-/** 台账 `priceFingerprint` 的 fp4 格式（与 host 的 fingerprintOf 等价，只覆盖本测试用到的字段）。 */
+/** 台账 `priceFingerprint` 的 fp5 格式（与 host 的 fingerprintOf 等价，只覆盖本测试用到的字段）。 */
 function bookFingerprint(book) {
   const rows = []
   for (const name of Object.keys(book).sort()) {
@@ -116,7 +116,7 @@ function bookFingerprint(book) {
       one.feeConfigured === true ? 1 : 0,
     ])
   }
-  return 'fp4:' + JSON.stringify(rows)
+  return 'fp5:' + JSON.stringify(rows)
 }
 
 function hit(handler, pathname, options = {}) {

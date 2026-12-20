@@ -21,6 +21,7 @@ function loadWith(entries, options) {
 	code = code.replace(marker, '\t\texports.__test = { STORAGE_KEY, LEGACY_STORAGE_KEY, CATALOG_RESET_VERSION, snapshot, setModelCurrency, costOf, refreshOfficialPrices, REFERENCE_RATE };\n' + marker);
 
 	const store = new Map(Object.keys(entries).map((key) => [key, entries[key]]));
+	const timers = options !== undefined && options !== null && options.timers !== undefined ? options.timers : null;
 	const fakeWindow = {
 		localStorage: {
 			getItem: (k) => (store.has(k) ? store.get(k) : null),
@@ -29,8 +30,8 @@ function loadWith(entries, options) {
 		},
 		setInterval: () => 0,
 		clearInterval: () => {},
-		setTimeout: () => 0,
-		clearTimeout: () => {},
+		setTimeout: (fn, ms) => (timers !== null && typeof timers.setTimeout === "function" ? timers.setTimeout(fn, ms) : 0),
+		clearTimeout: (id) => { if (timers !== null && typeof timers.clearTimeout === "function") timers.clearTimeout(id); },
 		fetch: () => Promise.resolve({ json: () => Promise.resolve({}) })
 	};
 	let captured = null;
@@ -296,5 +297,58 @@ const LEGACY_CONFIG = JSON.stringify({
 	assert.strictEqual(registered, 3, '读取失败也照常注册');
 	assert.strictEqual(failed.api.snapshot().currency, 'CNY', '读取失败按当时语言（zh）定 CNY');
 	console.log('9 Web 晚到语言：临时 zh → 采纳 en 后新装 USD 并落盘；刷新不改；读取失败按当时语言');
+
+	/* 9b. 3.1.1 client S1：ensure 永不 resolve → 短超时后按当前 active 继续注册；
+	       await 返回后 fiber 已 dispose → 直接返回，不注册、不写配置。 */
+	{
+		let fired = null;
+		let timerMs = null;
+		const cleared = [];
+		const webTimeout = loadWith({}, {
+			timers: {
+				setTimeout: (fn, ms) => { fired = fn; timerMs = ms; return 42; },
+				clearTimeout: (id) => { cleared.push(id); }
+			}
+		});
+		let registeredTimeout = 0;
+		const timeoutCtx = {
+			effect: (fn) => { fn(); },
+			locale: { register: () => () => {}, bind: () => (k) => k, getSnapshot: () => ({ active: 'en' }) },
+			slots: { inject: (name, run) => run(), register: () => { registeredTimeout += 1; } },
+			get: (name) => (name === 'configForms' ? { describe: () => ({ getSnapshot: () => ({ status: 'loading' }), ensure: () => new Promise(() => {}) }) } : undefined)
+		};
+		const hanging = webTimeout.mod.apply(timeoutCtx);
+		assert.strictEqual(registeredTimeout, 0, 'ensure 挂起期间不注册槽');
+		assert.ok(typeof fired === 'function', 'apply 应通过 window.setTimeout 设置短超时');
+		assert.ok(timerMs > 0 && timerMs <= 3000, '超时应为短超时（实际 ' + timerMs + 'ms）');
+		fired();
+		await hanging;
+		assert.strictEqual(registeredTimeout, 3, '超时后仍注册全部槽');
+		assert.strictEqual(webTimeout.api.snapshot().currency, 'USD', '超时按当前 active（en）定 USD');
+		assert.ok(cleared.indexOf(42) !== -1, '完成后清理超时定时器');
+		console.log('9b ensure 挂起：短超时 ' + timerMs + 'ms 后按当前 active 继续注册（en → USD），定时器已清理');
+
+		/* await 后 fiber 已 dispose：直接返回，什么都不注册/不写 */
+		const fiber = { uid: 'alive' };
+		let registeredDisposed = 0;
+		const disposed = loadWith({});
+		const disposedCtx = {
+			fiber: fiber,
+			effect: (fn) => { fn(); },
+			locale: { register: () => () => {}, bind: () => (k) => k, getSnapshot: () => ({ active: 'en' }) },
+			slots: { inject: (name, run) => run(), register: () => { registeredDisposed += 1; } },
+			get: (name) => (name === 'configForms' ? {
+				describe: () => ({
+					getSnapshot: () => ({ status: 'loading' }),
+					ensure: () => Promise.resolve().then(() => { fiber.uid = null; })
+				})
+			} : undefined)
+		};
+		await disposed.mod.apply(disposedCtx);
+		assert.strictEqual(registeredDisposed, 0, 'fiber 已 dispose：不注册任何槽');
+		assert.strictEqual(disposed.api.snapshot().currency, 'CNY', 'fiber 已 dispose：不按 en 写 USD 配置');
+		assert.strictEqual(disposed.api.snapshot().localeCurrency, undefined, 'fiber 已 dispose：不落盘首次初始化标记');
+		console.log('9b await 后 fiber 已 dispose：直接返回，不注册槽也不写配置');
+	}
 	console.log('\nMIGRATION CHECKS PASSED');
 })().catch((error) => { console.error(error); process.exitCode = 1; });
