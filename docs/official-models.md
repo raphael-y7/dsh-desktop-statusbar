@@ -1,6 +1,6 @@
-# 官方模型价格参考（3.1.3，数据快照 2026-12-17）
+# 官方模型价格参考（3.1.3，数据快照 2026-12-20）
 
-本表列出插件 3.1.3 的默认单价和厂商公布的额外计价条件，覆盖 11 家厂商共 48 款模型。厂商名称采用插件界面的英文短名。厂商顺序按常用排序（前五固定为 Anthropic、OpenAI、Google、DeepSeek、Alibaba，其余沿用旧序），厂商内顺序仍按 AA 指数/既有规则。机器可读版本见 [official-models.json](official-models.json)，厂商默认排序参考见 [vendor-intelligence-order.md](vendor-intelligence-order.md)。
+本表列出插件 3.1.3 的默认单价和厂商公布的额外计价条件，覆盖 11 家厂商共 49 款模型。厂商名称采用插件界面的英文短名。厂商顺序按常用排序（前五固定为 Anthropic、OpenAI、Google、DeepSeek、Alibaba，其余沿用旧序），厂商内顺序仍按 AA 指数/既有规则。机器可读版本见 [official-models.json](official-models.json)，厂商默认排序参考见 [vendor-intelligence-order.md](vendor-intelligence-order.md)。
 
 ## 读表说明
 
@@ -10,7 +10,7 @@
 - 个别型号 `—` 的原因写在备注或厂商说明里。
 - 档位为「常规」的行是插件默认采用的单档价；阶梯/多模态模型按备注里的默认档取一个档。峰谷两档的型号按峰时与谷时各列一行，错峰价见谷时行。
 - 超长上下文行和备注里的批量折扣、加速倍率、其他缓存时长仅供查阅。阶梯价按表中备注默认档，插件默认使用表中常规价或峰谷价，不按上下文长度自动切换价格。
-- 核实日期是该行价格在官方页面核对的日期。本目录数据的快照日期为 2026-12-17。
+- 核实日期是该行价格在官方页面核对的日期。本目录数据的快照日期为 2026-12-20。
 - 标注「推定」的字段依据同价声明换算，具体依据见该行备注。
 - DeepSeek 在简体中文新装 / 人民币默认下沿用内嵌 CNY 参考价（不是下表 USD 原值按汇率折算）：`deepseek-flash` 峰时 2 / 0.04 / 0 / 8、谷时 1 / 0.02 / 0 / 4；`deepseek-v4-pro` 峰时 9 / 0.3 / 0 / 27、谷时 4.5 / 0.15 / 0 / 13.5（元/百万 tokens）。切到 USD 或按官网原币时使用下表官方 USD 价。
 
@@ -20,7 +20,7 @@
 | --- | --- | --- | --- | --- |
 | 1 | Anthropic | `anthropic` | 5 | https://platform.claude.com/docs/en/about-claude/pricing |
 | 2 | OpenAI | `openai` | 7 | https://platform.openai.com/docs/pricing |
-| 3 | Google | `google` | 4 | https://ai.google.dev/gemini-api/docs/pricing |
+| 3 | Google | `google` | 5 | https://ai.google.dev/gemini-api/docs/pricing |
 | 4 | DeepSeek | `deepseek` | 2 | https://api-docs.deepseek.com/quick_start/pricing/ |
 | 5 | Alibaba | `alibaba` | 16 | https://help.aliyun.com/zh/model-studio/model-pricing |
 | 6 | MiniMax | `minimax` | 1 | https://platform.minimax.cn/docs/pricing/overview |
@@ -59,12 +59,13 @@
 
 ## 3. Google
 
-官方来源为 <https://ai.google.dev/gemini-api/docs/pricing>。保留条目为 Gemini 4 Neon/Carbon/Hydrogen/Argon，共 4 条。仅收录文本/对话类 token 计价模型。图像生成、TTS、Transcribe、Embedding、Robotics 等按张/按秒/按字符计价，未收录。缓存写入不计费，Google 只收缓存存储费，所以 cacheWrite 一列为 `—`。
+官方来源为 <https://ai.google.dev/gemini-api/docs/pricing>。保留条目为 Gemini 4 Neon/Carbon、Gemini Helium、Gemini 4 Hydrogen/Argon，共 5 条。仅收录文本/对话类 token 计价模型。图像生成、TTS、Transcribe、Embedding、Robotics 等按张/按秒/按字符计价，未收录。缓存写入不计费，Google 只收缓存存储费，所以 cacheWrite 一列为 `—`。
 
 | 模型（API 名） | 档位 | 币种 | input | cacheRead | cacheWrite | output | 备注 | 核实日期 | 来源 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `gemini-4-neon` | 常规 | USD | 3 | 0.15 | — | 15 |  | 2026-12-13 | https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-neon/ |
 | `gemini-4-carbon` | 常规 | USD | 4 | 0.2 | — | 20 |  | 2026-12-13 | https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-carbon-now-available/ |
+| `gemini-helium` | 常规 | USD | 1.5 | 0.075 | — | 7.5 | 仅隐式缓存。 | 2026-12-20 | https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-helium/ |
 | `gemini-4-hydrogen` | 常规 | USD | 1.5 | 0.075 | — | 7.5 |  | 2026-12-13 | https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-hydrogen/ |
 | `gemini-4-argon` | 常规 | USD | 4 | 0.2 | — | 20 | 仅付费层（无免费额度）。仅支持隐式缓存。 | 2026-12-13 | https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-argon/ |
 

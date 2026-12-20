@@ -21,7 +21,8 @@ code = code.replace(marker,
 
 const CONFIG_KEY = 'dsh.desktopStatusBar.v1';
 const plain = (value) => JSON.parse(JSON.stringify(value));
-/* 3.1.2 新增 13 个 Qwen 主模型（PRICE_BACKFILL_ADDED version 11 名单）；Alibaba 16 条最终按 AA 指数重排。 */
+/* 3.1.2 新增 13 个 Qwen 主模型（PRICE_BACKFILL_ADDED version 11 名单）；Alibaba 16 条最终按 AA 指数重排。
+ * 3.1.3 新增 gemini-helium（PRICE_BACKFILL_ADDED version 12 名单）。 */
 const QWEN_OLD = ['qwen4-max', 'qwen3.8-flash', 'qwen3.8-27b'];
 const QWEN_NEW = [
 	'qwen3.8-max', 'qwen3.8-2.4t-a95b', 'qwen4-35b-a3b', 'qwen3.7-max', 'qwen3.6-27b',
@@ -52,7 +53,7 @@ function old311Models() {
 	const book = {};
 	docs.vendors.forEach((vendor) => {
 		vendor.models.forEach((model) => {
-			if (QWEN_NEW.indexOf(model.name) !== -1) return;
+			if (QWEN_NEW.indexOf(model.name) !== -1 || model.name === 'gemini-helium') return;
 			const tiered = model.tiered === true;
 			const rawPeak = tierOf(tiered ? model.peak : model);
 			const rawOffPeak = tiered ? tierOf(model.offPeak) : Object.assign({}, rawPeak);
@@ -181,7 +182,7 @@ const CUSTOM_MODEL = {
 };
 const oldConfig = (extra) => Object.assign({
 	version: 6,
-	priceVersion: 11,
+	priceVersion: 12,
 	currency: 'CNY',
 	contextMeter: true,
 	priceConfigured: true,
@@ -236,7 +237,7 @@ function oldArgonWithBase(baseCurrency) {
 	const EXPECTED_MODELS = {
 		anthropic: ['claude-fable-5.2', 'claude-opus-5.5', 'claude-sonnet-5.5', 'claude-fable-5.1', 'claude-haiku-5.5'],
 		openai: ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna'],
-		google: ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-argon'],
+		google: ['gemini-4-neon', 'gemini-4-carbon', 'gemini-helium', 'gemini-4-hydrogen', 'gemini-4-argon'],
 		minimax: ['MiniMax-M4'],
 		moonshot: ['kimi-k3.1-pro-highspeed', 'kimi-k3.1-pro', 'kimi-k3'],
 		muse: ['muse-wonder-1.0', 'muse-spark-1.3'],
@@ -256,6 +257,7 @@ function oldArgonWithBase(baseCurrency) {
 		'GLM-5.4': ['CNY', 8, 2, null, 28],
 		'gemini-4-neon': ['USD', 3, 0.15, null, 15],
 		'gemini-4-carbon': ['USD', 4, 0.2, null, 20],
+		'gemini-helium': ['USD', 1.5, 0.075, null, 7.5],
 		'gemini-4-hydrogen': ['USD', 1.5, 0.075, null, 7.5],
 		'gemini-4-argon': ['USD', 4, 0.2, null, 20],
 		'qwen4-max': ['CNY', 10, 0.5, 20, 30],
@@ -590,8 +592,8 @@ function oldArgonWithBase(baseCurrency) {
 		});
 	});
 	assert.deepStrictEqual(Object.keys(api.MODEL_PRESENTATION).sort(), Object.keys(docsModels).sort(), '客户端与 docs 模型集合一致');
-	assert.strictEqual(Object.keys(docsModels).length, 48, 'docs 官方目录总条目数应为 48');
-	assert.strictEqual(Object.keys(api.MODEL_PRESENTATION).length, 48, '客户端官方目录总条目数应为 48');
+	assert.strictEqual(Object.keys(docsModels).length, 49, 'docs 官方目录总条目数应为 49');
+	assert.strictEqual(Object.keys(api.MODEL_PRESENTATION).length, 49, '客户端官方目录总条目数应为 49');
 	const docsFlat = [];
 	docs.vendors.forEach((vendor) => { vendor.models.forEach((model) => { docsFlat.push(model.name); }); });
 	assert.deepStrictEqual(Object.keys(api.MODEL_PRESENTATION), docsFlat, '客户端 MODEL_PRESENTATION 键序 = docs 厂商顺序 + 厂商内顺序');
@@ -599,9 +601,9 @@ function oldArgonWithBase(baseCurrency) {
 	assert.deepStrictEqual(plain(api.DEFAULT_CATALOG_ORDER), docs.vendors.map((vendor) => vendor.id).concat(['__custom']), 'DEFAULT_CATALOG_ORDER = docs 厂商常用顺序 + __custom');
 	assert.strictEqual(api.catalogModelsOfVendor('alibaba').length, 16, 'Alibaba 应为 16 条');
 	assert.strictEqual(docs.vendors.filter((vendor) => vendor.id === 'alibaba')[0].models.length, 16, 'docs Alibaba 应为 16 条');
-	assert.strictEqual(docs.generatedAt, '2026-12-17', 'docs JSON 快照日期 generatedAt=2026-12-17');
-	assert.strictEqual(docs.verifiedAt, '2026-12-17', 'docs JSON 快照日期 verifiedAt=2026-12-17');
-	assert.ok(String(docs.pruning).indexOf('48 款模型') !== -1, 'docs JSON pruning 汇总应为 48 款模型');
+	assert.strictEqual(docs.generatedAt, '2026-12-20', 'docs JSON 快照日期 generatedAt=2026-12-20');
+	assert.strictEqual(docs.verifiedAt, '2026-12-20', 'docs JSON 快照日期 verifiedAt=2026-12-20');
+	assert.ok(String(docs.pruning).indexOf('49 款模型') !== -1, 'docs JSON pruning 汇总应为 49 款模型');
 	assert.ok(String(docs.pruning).includes('厂商默认顺序按常用排序') && !String(docs.pruning).includes('默认顺序参考 Artificial Analysis'), 'docs JSON pruning 不再称默认顺序参考 AA 指数');
 	const alibabaVendor = docs.vendors.filter((vendor) => vendor.id === 'alibaba')[0];
 	assert.ok(String(alibabaVendor.retention).indexOf('16') !== -1, 'docs JSON alibaba.retention 应写明 16 条');
@@ -616,6 +618,20 @@ function oldArgonWithBase(baseCurrency) {
 	assert.strictEqual(aaModelOf('deepseek-flash').aaModel, 'DeepSeek V4.1 Flash 1214 (Max)', 'deepseek-flash AA model 1214');
 	assert.strictEqual(aaModelOf('deepseek-flash').aaSlug, 'deepseek-v4-1-flash', 'deepseek-flash AA slug');
 	assert.strictEqual(aaModelOf('deepseek-flash').aaVerifiedAt, '2026-12-17', 'deepseek-flash AA verified date');
+	const heliumDoc = aaModelOf('gemini-helium');
+	assert.ok(heliumDoc !== undefined, 'docs 收录 gemini-helium');
+	assert.deepStrictEqual([heliumDoc.currency, heliumDoc.input, heliumDoc.cacheRead, heliumDoc.cacheWrite, heliumDoc.output], ['USD', 1.5, 0.075, null, 7.5], 'gemini-helium 价格与 docs 一致');
+	assert.strictEqual(heliumDoc.verifiedAt, '2026-12-20', 'gemini-helium 核实日期 2026-12-20');
+	assert.strictEqual(heliumDoc.priceStatus, 'official', 'gemini-helium priceStatus official');
+	assert.strictEqual(heliumDoc.note, '仅隐式缓存。', 'gemini-helium 备注');
+	assert.strictEqual(heliumDoc.aaStatus, 'verified', 'gemini-helium aaStatus verified');
+	assert.strictEqual(heliumDoc.aaIndex, 55, 'gemini-helium aaIndex 55');
+	assert.strictEqual(heliumDoc.aaModel, 'Gemini Helium (Xhigh)', 'gemini-helium aaModel');
+	assert.strictEqual(heliumDoc.aaSlug, 'gemini-helium', 'gemini-helium aaSlug');
+	assert.strictEqual(heliumDoc.aaConfig, 'Xhigh', 'gemini-helium aaConfig');
+	assert.strictEqual(heliumDoc.aaSource, 'https://artificialanalysis.ai/models/gemini-helium', 'gemini-helium aaSource');
+	assert.strictEqual(heliumDoc.aaVerifiedAt, '2026-12-20', 'gemini-helium aaVerifiedAt');
+	assert.deepStrictEqual(plain(api.catalogModelsOfVendor('google')), ['gemini-4-neon', 'gemini-4-carbon', 'gemini-helium', 'gemini-4-hydrogen', 'gemini-4-argon'], 'Google 5 条按 AA 顺序：gemini-helium 排在 carbon 后、hydrogen 前');
 	const vendorOrder = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'vendor-intelligence-order.json'), 'utf8'));
 	assert.deepStrictEqual(vendorOrder.map((one) => one.vendorId), [
 		'anthropic', 'openai', 'google', 'deepseek', 'alibaba', 'minimax', 'moonshot', 'muse', 'zhipu', 'xai', 'xiaomi'
@@ -648,9 +664,9 @@ function oldArgonWithBase(baseCurrency) {
 	const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
 	assert.strictEqual(pkg.version, '3.1.3', '发布版本已升 3.1.3');
 	const md = fs.readFileSync(path.join(__dirname, '..', 'docs', 'official-models.md'), 'utf8');
-	assert.ok(md.includes('# 官方模型价格参考（3.1.3，数据快照 2026-12-17）'), 'official-models.md 标题含 3.1.3 与快照日期 2026-12-17');
+	assert.ok(md.includes('# 官方模型价格参考（3.1.3，数据快照 2026-12-20）'), 'official-models.md 标题含 3.1.3 与快照日期 2026-12-20');
 	assert.ok(md.includes('厂商顺序按常用排序（前五固定为 Anthropic、OpenAI、Google、DeepSeek、Alibaba，其余沿用旧序），厂商内顺序仍按 AA 指数/既有规则'), 'official-models.md 第3行说明 3.1.3 厂商常用排序规则');
-	assert.ok(md.includes('覆盖 11 家厂商共 48 款模型'), 'official-models.md 汇总为 11 家厂商 48 款模型');
+	assert.ok(md.includes('覆盖 11 家厂商共 49 款模型'), 'official-models.md 汇总为 11 家厂商 49 款模型');
 	assert.ok(md.includes('DeepSeek 在简体中文新装 / 人民币默认下沿用内嵌 CNY 参考价'),
 		'official-models.md 补 DeepSeek 中文 CNY 默认注记');
 	const mdSummaryIds = md.split('\n')
@@ -669,7 +685,7 @@ function oldArgonWithBase(baseCurrency) {
 	});
 	assert.strictEqual(mdRows.length, 16, 'official-models.md Alibaba 表格应为 16 行');
 	assert.deepStrictEqual(mdRows, QWEN_ALL, 'official-models.md Alibaba 行顺序应与目录一致');
-	console.log('7 docs 一致性：48 条 / Alibaba 16 条；JSON 与 MD 的版本、快照日期、汇总、顺序逐项一致');
+	console.log('7 docs 一致性：49 条 / Alibaba 16 条；JSON 与 MD 的版本、快照日期、汇总、顺序逐项一致');
 }
 
 /* ---------------------------------------------------------------- 8. Qwen4-Max 真实计费：无显式写时不多算 20 */
@@ -857,11 +873,14 @@ console.log('10 汇率刷新：手动改价/0/倍率/本币选择/国内价/Deep
 {
 	const inst = boot(undefined);
 	const api = inst.api;
-	assert.strictEqual(api.PRICE_VERSION, 11, 'PRICE_VERSION 应为 11');
-	assert.strictEqual(api.PRICE_BACKFILL_VERSION, 11, 'PRICE_BACKFILL_VERSION 应为 11');
+	assert.strictEqual(api.PRICE_VERSION, 12, 'PRICE_VERSION 应为 12');
+	assert.strictEqual(api.PRICE_BACKFILL_VERSION, 12, 'PRICE_BACKFILL_VERSION 应为 12');
 	const v11 = api.PRICE_BACKFILL_ADDED.filter((one) => one.version === 11);
 	assert.strictEqual(v11.length, 1, 'PRICE_BACKFILL_ADDED 有且只有一条 version 11');
 	assert.deepStrictEqual(plain(v11[0].names), QWEN_NEW, 'version 11 补播名单 = 13 个新增 Qwen 主模型（保持原序，不随 Alibaba 重排）');
+	const v12 = api.PRICE_BACKFILL_ADDED.filter((one) => one.version === 12);
+	assert.strictEqual(v12.length, 1, 'PRICE_BACKFILL_ADDED 有且只有一条 version 12');
+	assert.deepStrictEqual(plain(v12[0].names), ['gemini-helium'], 'version 12 补播名单 = gemini-helium');
 
 	const oldBook = old311Models();
 	assert.strictEqual(Object.keys(oldBook).length, 35, '3.1.1 旧目录夹具应为 35 条');
@@ -880,7 +899,7 @@ console.log('10 汇率刷新：手动改价/0/倍率/本币选择/国内价/Deep
 	};
 	const upgraded = boot(oldConfig311);
 	const cfg = upgraded.api.snapshot();
-	assert.strictEqual(cfg.priceVersion, 11, '3.1.1（priceVersion=10）升级后 priceVersion 升到 11');
+	assert.strictEqual(cfg.priceVersion, 12, '3.1.1（priceVersion=10）升级后 priceVersion 升到 12');
 	assert.strictEqual(cfg.catalogResetVersion, inst.api.CATALOG_RESET_VERSION, 'priceVersion 补播不改 catalogResetVersion');
 	assert.deepStrictEqual(plain(cfg.catalogOrder), oldOrder, 'priceVersion 补播不重置用户手动厂商顺序');
 	assert.deepStrictEqual(plain(cfg.models['qwen4-max']), plain(oldBook['qwen4-max']), '已有 qwen4-max 价格不被覆盖');
@@ -894,7 +913,7 @@ console.log('10 汇率刷新：手动改价/0/倍率/本币选择/国内价/Deep
 		assert.ok(cfg.models[name] !== undefined, '升级后 16 个 Qwen 主模型都在：' + name);
 	});
 	assert.deepStrictEqual(Object.keys(cfg.models).sort(), Object.keys(upgraded.api.MODEL_PRESENTATION).sort(),
-		'升级后模型集合 = 旧 35 + 新增 13 = 官方目录 48 条');
+		'升级后模型集合 = 旧 35 + 新增 13 + gemini-helium = 官方目录 49 条');
 	QWEN_NEW.forEach((name) => {
 		assert.ok(plain(cfg.modelOrder).indexOf(name) !== -1, '新增 Qwen 模型进入 modelOrder：' + name);
 	});
@@ -950,8 +969,34 @@ console.log('10 汇率刷新：手动改价/0/倍率/本币选择/国内价/Deep
 	assert.strictEqual(userCfg.models['qwen3.8-flash'].feeMultiplier, 3, 'qwen3.8-flash 倍率保持 3');
 	assert.strictEqual(userCfg.models['qwen4-35b-a3b'].peak.input, 0.4, '同次升级仍补播新模型');
 	assert.deepStrictEqual(Object.keys(userCfg.models).sort(), Object.keys(userUpgraded.api.MODEL_PRESENTATION).sort(),
-		'用户改价场景：新增 13 条补齐，模型集合仍是 48 条');
+		'用户改价场景：新增 13 条补齐，模型集合仍是 49 条');
 	console.log('12 3.1.1 → 3.1.2 升级补播：13 个新 Qwen 出现；旧三项原价（qwen4-max cacheWrite 20、qwen3.8-flash null）与用户改价/倍率/币种均不动');
+}
+
+/* ---------------------------------------------------------------- 12c. v11 → v12 升级：补 gemini-helium，不复活已删模型 */
+{
+	const fresh = boot(undefined).api.snapshot();
+	const v11Models = plain(fresh.models);
+	delete v11Models['gemini-helium'];
+	delete v11Models['gemini-4-argon'];
+	const v11Order = plain(fresh.modelOrder).filter((name) => name !== 'gemini-helium' && name !== 'gemini-4-argon');
+	const v11 = Object.assign({}, plain(fresh), { priceVersion: 11, models: v11Models, modelOrder: v11Order });
+	const upgraded = boot(v11);
+	const upCfg = upgraded.api.snapshot();
+	assert.strictEqual(upCfg.priceVersion, 12, 'v11 → v12 升级后 priceVersion 升到 12');
+	assert.deepStrictEqual(plain(upCfg.models['gemini-helium']), plain(fresh.models['gemini-helium']), 'v11 → v12 升级按官方价补上 gemini-helium');
+	assert.strictEqual(upCfg.models['gemini-4-argon'], undefined, 'v11 → v12 只补 gemini-helium，不复活用户删掉的 gemini-4-argon');
+	assert.strictEqual(Object.keys(upCfg.models).length, 48, 'v11 → v12 升级后 = 49 - 1 条（用户删的 argon 不复活）');
+	assert.ok(upCfg.modelOrder.indexOf('gemini-helium') >= 0, 'v11 → v12 补播的 gemini-helium 进入 modelOrder');
+	assert.strictEqual(upCfg.modelOrder.indexOf('gemini-4-argon'), -1, 'v11 → v12 已删的 gemini-4-argon 不在 modelOrder');
+
+	/* 升到 v12 之后用户再删 gemini-helium，重新加载不复活 */
+	const afterDelete = plain(upCfg);
+	delete afterDelete.models['gemini-helium'];
+	afterDelete.modelOrder = afterDelete.modelOrder.filter((name) => name !== 'gemini-helium');
+	const reloaded = boot(afterDelete).api.snapshot();
+	assert.strictEqual(reloaded.models['gemini-helium'], undefined, 'v12 用户删掉 gemini-helium 不再补回');
+	console.log('12c v11 → v12 升级补上 gemini-helium（carbon 后、hydrogen 前）；已删模型不复活，v12 后再删也不复活');
 }
 
 /* ---------------------------------------------------------------- 13. 新装 / 恢复默认：16 个 Qwen 全在 + 默认价格抽查 */
@@ -959,7 +1004,7 @@ console.log('10 汇率刷新：手动改价/0/倍率/本币选择/国内价/Deep
 	const inst = boot(undefined);
 	const api = inst.api;
 	const fresh = api.snapshot().models;
-	assert.strictEqual(Object.keys(fresh).length, 48, '新装价格库应为 48 条官方模型');
+	assert.strictEqual(Object.keys(fresh).length, 49, '新装价格库应为 49 条官方模型');
 	QWEN_ALL.forEach((name) => {
 		assert.ok(fresh[name] !== undefined, '新装包含 Qwen 主模型：' + name);
 	});
@@ -1063,13 +1108,13 @@ console.log('10 汇率刷新：手动改价/0/倍率/本币选择/国内价/Deep
 		models: legacyBook, modelOrder: Object.keys(legacyBook), holidayDays: []
 	});
 	const cfg = legacy.api.snapshot();
-	assert.strictEqual(cfg.priceVersion, 11, 'priceVersion=5 老用户升级后到 11');
+	assert.strictEqual(cfg.priceVersion, 12, 'priceVersion=5 老用户升级后到 12');
 	QWEN_ALL.forEach((name) => {
 		assert.ok(cfg.models[name] !== undefined, 'v5 清理不误删新增官方 Qwen 模型：' + name);
 	});
 	assert.strictEqual(cfg.models['qwen3.8-max-0902'], undefined, '已下架的 Qwen 快照仍按清理名单移除');
 	assert.strictEqual(cfg.models['qwen3.8-max'].peak.input, 12, '主线 qwen3.8-max 补播后保留');
-	assert.strictEqual(Object.keys(cfg.models).length, 48, 'priceVersion=5 老用户升级后也是 48 条官方目录');
+	assert.strictEqual(Object.keys(cfg.models).length, 49, 'priceVersion=5 老用户升级后也是 49 条官方目录');
 	console.log('14 priceVersion=5 老用户升级：v11 补播 + v5 清理后 16 个 Qwen 全在，已下架快照仍被清理');
 }
 
@@ -1140,7 +1185,7 @@ console.log('10 汇率刷新：手动改价/0/倍率/本币选择/国内价/Deep
 	assert.strictEqual(after311.catalogResetVersion, 3, '3.1.1 用户升 3.1.3 后 catalogResetVersion 到 3');
 	assert.deepStrictEqual(plain(after311.catalogOrder), plain(from311.api.DEFAULT_CATALOG_ORDER),
 		'3.1.1 用户升 3.1.3 的 catalogOrder 按 3.1.3 常用排序');
-	assert.strictEqual(Object.keys(after311.models).length, 40, '3.1.1 用户删 8 条 + 13 条新 Qwen 后 = 48 - 8 条');
+	assert.strictEqual(Object.keys(after311.models).length, 41, '3.1.1 用户删 8 条 + 13 条新 Qwen + gemini-helium 后 = 49 - 8 条');
 
 	/* case B：3.1.2 用户（catalogResetVersion=2，priceVersion=11）升 3.1.3 只重排，同样不复活。 */
 	const fullDeletedBook = plain(from311.api.snapshot().models);
@@ -1155,7 +1200,7 @@ console.log('10 汇率刷新：手动改价/0/倍率/本币选择/国内价/Deep
 	});
 	const after312 = from312.api.snapshot();
 	assert.strictEqual(after312.models['GLM-5.4'], undefined, '3.1.2 用户删的 GLM-5.4 升 3.1.3 不复活');
-	assert.strictEqual(Object.keys(after312.models).length, 40, '3.1.2 用户升 3.1.3 不补回已删模型（40 条）');
+	assert.strictEqual(Object.keys(after312.models).length, 41, '3.1.2 用户升 3.1.3 不补回已删模型（41 条）');
 
 	/* 对照：3.1.0 旧用户（catalogResetVersion 缺失）仍走 3.1.1 全量迁移：GLM-5.4 会被补回。 */
 	const from310 = boot(oldConfig());

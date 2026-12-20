@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-17",
-  "pruning": "2026-12-17 目录共 11 家厂商、48 款模型。3.1.3 起厂商默认顺序按常用排序（前五固定 anthropic、openai、google、deepseek、alibaba，其余六家沿用旧序）；厂商内顺序按 Artificial Analysis 智力指数：同一型号取最高配置的分数，未单独评分的型号沿用目录中的位置。",
-  "verifiedAt": "2026-12-17",
+  "generatedAt": "2026-12-20",
+  "pruning": "2026-12-20 目录共 11 家厂商、49 款模型。3.1.3 起厂商默认顺序按常用排序（前五固定 anthropic、openai、google、deepseek、alibaba，其余六家沿用旧序）；厂商内顺序按 Artificial Analysis 智力指数：同一型号取最高配置的分数，未单独评分的型号沿用目录中的位置。",
+  "verifiedAt": "2026-12-20",
   "unit": "每百万 tokens 价格；currency 为 CNY 或 USD；null 表示官网未公布。",
   "tiered": "tiered=true 时使用 peak / offPeak 两档，其余模型用顶层 input/cacheRead/cacheWrite/output。",
   "longContext": "可选字段：超过 threshold 后的整单价（input/cacheRead/cacheWrite/output）。",
@@ -253,7 +253,7 @@
       "label": "Google",
       "source": "https://ai.google.dev/gemini-api/docs/pricing",
       "note": "仅收录文本/对话类 token 计价模型；图像生成、TTS、Transcribe、Embedding、Robotics 等按张/按秒/按字符计价，未收录。缓存写入不计费（Google 只收缓存存储费），故 cacheWrite 为 null。",
-      "retention": "Gemini 4 Neon/Carbon/Hydrogen/Argon，共 4 条。",
+      "retention": "Gemini 4 Neon/Carbon、Gemini Helium、Gemini 4 Hydrogen/Argon，共 5 条。",
       "models": [
         {
           "name": "gemini-4-neon",
@@ -290,6 +290,25 @@
           "aaConfig": "High",
           "aaSource": "https://artificialanalysis.ai/models/gemini-4-carbon",
           "aaVerifiedAt": "2026-12-13"
+        },
+        {
+          "name": "gemini-helium",
+          "currency": "USD",
+          "input": 1.5,
+          "cacheRead": 0.075,
+          "cacheWrite": null,
+          "output": 7.5,
+          "source": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-helium/",
+          "verifiedAt": "2026-12-20",
+          "priceStatus": "official",
+          "note": "仅隐式缓存。",
+          "aaStatus": "verified",
+          "aaIndex": 55,
+          "aaModel": "Gemini Helium (Xhigh)",
+          "aaSlug": "gemini-helium",
+          "aaConfig": "Xhigh",
+          "aaSource": "https://artificialanalysis.ai/models/gemini-helium",
+          "aaVerifiedAt": "2026-12-20"
         },
         {
           "name": "gemini-4-hydrogen",

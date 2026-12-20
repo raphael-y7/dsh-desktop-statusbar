@@ -70,7 +70,7 @@ function boot(stored) {
 }
 
 const api = boot({ version: 4, enabled: true, models: NULL_BOOK });
-assert.strictEqual(api.PRICE_VERSION, 11, '价格库迁移版本应为 11（v11 补 13 个 Qwen 主模型）');
+assert.strictEqual(api.PRICE_VERSION, 12, '价格库迁移版本应为 12（v11 补 13 个 Qwen 主模型，v12 补 Gemini Helium）');
 assert.deepStrictEqual(
 	Object.keys(api.MODEL_PRESENTATION).filter((name) => api.MODEL_PRESENTATION[name].manufacturer === 'alibaba'),
 	['qwen4-max', 'qwen3.8-max', 'qwen4-35b-a3b', 'qwen3.8-flash', 'qwen3.8-27b', 'qwen3.8-2.4t-a95b', 'qwen3.7-max',
@@ -168,7 +168,7 @@ const V7_FABLE = {
 };
 const v7 = boot({ version: 6, priceVersion: 7, currency: 'CNY', models: { 'claude-fable-5.1': V7_FABLE } });
 const v7Cfg = v7.loadConfig();
-assert.strictEqual(v7Cfg.priceVersion, api.PRICE_VERSION, '2d) priceVersion 7 升到当前版本（11）');
+assert.strictEqual(v7Cfg.priceVersion, api.PRICE_VERSION, '2d) priceVersion 7 升到当前版本（12）');
 assert.deepStrictEqual(JSON.parse(JSON.stringify(v7Cfg.models['claude-fable-5.2'])), {
 	/* v8 起官方 USD 源表入价格库时：显示值按实时汇率折成 CNY，基准价保留官网 USD 原值 */
 	tiered: false, currency: 'CNY',
