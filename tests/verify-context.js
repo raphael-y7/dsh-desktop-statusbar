@@ -151,7 +151,7 @@ assert.strictEqual(held4.hold.sessionId, 's2', 'hold 更新到新会话');
 console.log('= 暂时缺数据/失败 0% 沿用上次有效 meterView；换会话不串数据');
 
 /* 3.1.2：额度耗尽后 Host 回退快照可能把占用报成 20/272K（0%），但分项合计约 94K。
-   20 远小于分项合计（<50%）⇒ 失败回退快照，不覆盖同会话旧值；真实压缩 200,000 与分项 190,200 一致仍替换。 */
+   20 ≤ 极小占位阈值 ⇒ 失败回退快照，不覆盖同会话旧值；正常估算差异不误判。 */
 const mvHigh = api.meterView(
 	{ projectedTokens: 620000, contextWindow: 1000000 },
 	{ systemTokens: 1900, toolsTokens: 7300, messageTokens: 181000 }, null, t);
@@ -171,11 +171,17 @@ const compressed = api.meterView(
 assert.strictEqual(compressed.percent, 20, '真实压缩后占用 20%');
 assert.strictEqual(api.resolveMeterHold(heldHigh.hold, 's1', compressed).view, compressed,
 	'真实压缩 200,000 与分项合计 190,200 一致 ⇒ 正常替换为 20%');
+/* 3.1.2 S1：不许再拿 breakdown 合计当尺子；合法的估算差异（used 低于分项一半但 >100）必须正常采纳 */
+const estimatedLow = api.meterView(
+	{ projectedTokens: 30000, contextWindow: 272000 },
+	{ systemTokens: 1900, toolsTokens: 7300, messageTokens: 84839 }, null, t);
+assert.strictEqual(api.resolveMeterHold(heldHigh.hold, 's1', estimatedLow).view, estimatedLow,
+	'合法估算差异 30,000 vs 分项 94,039（<50%）不是失败快照，正常采纳');
 const zeroNoParts = api.meterView({ projectedTokens: 0, contextWindow: 272000 }, undefined, null, t);
 assert.strictEqual(zeroNoParts.used, '0', '没有分项时 used=0');
 assert.strictEqual(api.resolveMeterHold(heldHigh.hold, 's1', zeroNoParts).view, mvHigh,
 	'没有分项时 used=0 仍按失败快照保留旧值');
-console.log('= 3.1.2 失败回退快照：20/272K vs 分项 94,039 不覆盖旧值；真实压缩 200,000/190,200 正常替换；无分项 used=0 保留');
+console.log('= 3.1.2 失败回退快照：20/272K 极小占位不覆盖旧值；合法估算差异 30,000/94,039 正常采纳；无分项 used=0 保留');
 
 /* ------------------------------------------------------------- 段渲染 */
 const baseSrc = {

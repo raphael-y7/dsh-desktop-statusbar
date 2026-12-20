@@ -334,8 +334,8 @@ const projA = {
 	eq(ringPercent(makeBar(api, coldProj, 'cold-1').render()), '35', 'C2 再渲染一次仍 35%');
 	const noRealUsage = Object.assign({}, coldProj, { desktopStatusbarUsage: usageOf([], [], null, 1) });
 	eq(ringPercent(makeBar(api, noRealUsage, 'cold-nousage').render()), null, 'C3 usageSnapshotHasReal 门：无成功用量 → 空环');
-	eq(ringPercent(makeBar(api, Object.assign({}, coldProj, { contextBreakdown: undefined }), 'cold-nobreak').render()), '0', 'C4 无 breakdown → 不触发 35% 兜底（原 0% 快照仍走 fresh）');
-	eq(ringPercent(makeBar(api, Object.assign({}, coldProj, { contextBreakdown: { systemTokens: 0, toolsTokens: 0, messageTokens: 0 } }), 'cold-zerobreak').render()), '0', 'C5 breakdown 全 0 → 不触发 35% 兜底（原 0% 快照仍走 fresh）');
+	eq(ringPercent(makeBar(api, Object.assign({}, coldProj, { contextBreakdown: undefined }), 'cold-nobreak').render()), null, 'C4 无 breakdown → 20 极小占位仍按失败快照，兜底不了给空环');
+	eq(ringPercent(makeBar(api, Object.assign({}, coldProj, { contextBreakdown: { systemTokens: 0, toolsTokens: 0, messageTokens: 0 } }), 'cold-zerobreak').render()), null, 'C5 breakdown 全 0 → 20 极小占位仍按失败快照，兜底不了给空环');
 	const coldCached = JSON.parse(storage.map.get(REMOUNT_KEY) || '{"sessions":{}}').sessions['cold-1'];
 	eq(coldCached === undefined ? undefined : coldCached.meter, undefined, 'C6 fallback 不写 remount 缓存（写入条件未改）');
 	eq(ringPercent(makeBar(api, { desktopStatusbarUsage: undefined, desktopStatusbarModel: undefined, contextPressure: undefined, contextBreakdown: undefined }, 'cold-1').remount()), null, 'C6 重挂载无投影 → 空环');
