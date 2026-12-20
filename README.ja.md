@@ -11,7 +11,7 @@
   <br>
   <a href="https://nodejs.org/"><img alt="node" src="https://img.shields.io/badge/node-%5E22.19%20%7C%7C%20%3E%3D24-%230099cc?style=flat"></a>
   <img alt="language" src="https://img.shields.io/badge/javascript-100%25-%23ec407a?style=flat">
-  <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-MIT-%2327ae60?style=flat"></a>
+  <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/License-MITNC--1.0-red.svg"></a>
 </p>
 
 <p align="center"><a href="README.md">简体中文</a> | <a href="README.en.md">English</a> | <a href="README.ja.md">日本語</a> | <a href="README.es.md">Español</a> | <a href="README.fr.md">Français</a> | <a href="README.de.md">Deutsch</a> | <a href="README.ru.md">Русский</a> | <a href="README.pt.md">Português</a></p>
@@ -264,4 +264,4 @@ npm パッケージには `tests/` と `tools/` が含まれるため、イン�
 
 ## ライセンス
 
-[MIT](LICENSE): 自由に使用・改変・再配布できます。著作権およびライセンス表示を保持してください。
+[MITNC-1.0](LICENSE)（MIT + NO CLAUDE）：Anthropic およびその関連当事者などの除外対象を除き、自由に使用・改変・再配布できます。著作権、ライセンス、除外条項の表示を保持してください。
